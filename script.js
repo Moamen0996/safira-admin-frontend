@@ -4869,17 +4869,67 @@ function closeAddExpenseModal() {
     if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
 }
 
-function deleteIncome(id) {
-    appData.incomes = appData.incomes.filter(i => i.id !== id);
-    renderFinancePage();
-    showNotification("تم حذف الإيراد بنجاح", "success");
+function deleteIncome(id, reason = 'تم حذف الإيراد من سجل الخزينة') {
+    if (!id) return;
+    if (typeof appData === 'undefined' || !Array.isArray(appData.incomes)) return;
+
+    const targetIndex = appData.incomes.findIndex(i => String(i.id || i._id) === String(id));
+    if (targetIndex === -1) return;
+
+    const removedItem = { ...appData.incomes[targetIndex] };
+    removedItem.type = removedItem.type || 'revenues';
+
+    if (typeof recordSoftDelete === 'function') {
+        recordSoftDelete('finance', removedItem, reason);
+    }
+
+    appData.incomes.splice(targetIndex, 1);
+
+    if (typeof saveData === 'function') {
+        saveData(appData);
+    }
+
+    if (typeof renderFinancePage === 'function') {
+        renderFinancePage();
+    }
+
+    if (typeof showNotification === 'function') {
+        showNotification("تم نقل الإيراد إلى سجل المحذوفات الناعمة", "success");
+    }
 }
 
-function deleteExpense(id) {
-    appData.expenses = appData.expenses.filter(e => e.id !== id);
-    renderFinancePage();
-    showNotification("تم حذف المصروف بنجاح", "success");
+function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
+    if (!id) return;
+    if (typeof appData === 'undefined' || !Array.isArray(appData.expenses)) return;
+
+    const targetIndex = appData.expenses.findIndex(e => String(e.id || e._id) === String(id));
+    if (targetIndex === -1) return;
+
+    const removedItem = { ...appData.expenses[targetIndex] };
+    removedItem.type = removedItem.type || 'expenses';
+
+    if (typeof recordSoftDelete === 'function') {
+        recordSoftDelete('finance', removedItem, reason);
+    }
+
+    appData.expenses.splice(targetIndex, 1);
+
+    if (typeof saveData === 'function') {
+        saveData(appData);
+    }
+
+    if (typeof renderFinancePage === 'function') {
+        renderFinancePage();
+    }
+
+    if (typeof showNotification === 'function') {
+        showNotification("تم نقل المصروف إلى سجل المحذوفات الناعمة", "success");
+    }
 }
+
+window.deleteIncome = deleteIncome;
+window.deleteExpense = deleteExpense;
+
 
 
 // ==========================================
