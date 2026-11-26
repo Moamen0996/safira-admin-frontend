@@ -1450,52 +1450,80 @@ function openMerchantReturnsHubCard(merchantName) {
 }
 
 
-// منع إعادة تحميل الصفحة لجميع نماذج الخزينة والإيرادات والمصروفات
-document.addEventListener("submit", async function(e) {
+// منع إعادة تحميل الصفحة وتوجيه نماذج الخزينة والإيرادات والمصروفات إلى /api/finance
+document.addEventListener("submit", async function (e) {
     const form = e.target;
-    // التحقق مما إذا كان النموذج ينتمي لقسم الإيرادات أو المصروفات أو الخزينة
-    if (
-        form.id.toLowerCase().includes('revenue') || 
-        form.id.toLowerCase().includes('expense') || 
-        form.id.toLowerCase().includes('treasury') ||
+    if (!form || !(form instanceof HTMLFormElement)) return;
+
+    const formId = (form.id || '').toLowerCase();
+    const formAction = (form.action || '').toLowerCase();
+
+    const isTreasuryForm =
+        formId.includes('revenue') ||
+        formId.includes('expense') ||
+        formId.includes('treasury') ||
+        formAction.includes('revenue') ||
+        formAction.includes('expense') ||
         form.closest('#treasury') ||
-        form.closest('.treasury-section')
-    ) {
-        e.preventDefault(); // 🛑 منع الرفريش تماماً
+        form.closest('.treasury-section');
 
-        const formData = new FormData(form);
-        const data = Object.fromEntries(formData.entries());
+    if (!isTreasuryForm) return;
 
-        // تحديد مسار الـ API المناسب
-        const isExpense = form.id.toLowerCase().includes('expense') || form.action.includes('expense');
-        const endpoint = isExpense ? '/api/expenses' : '/api/revenues';
+    e.preventDefault();
 
-        try {
-            const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-            const response = await fetch(`${apiBase}${isExpense ? '/expenses' : '/revenues'}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
-            });
+    const formData = new FormData(form);
+    const data = Object.fromEntries(formData.entries());
 
-            if (response.ok) {
-                form.reset(); // تفريغ الحقول بعد الحفظ الناجح
-                
-                // إغلاق أي مودال مفتوح إذا وجد
-                const modal = form.closest('.modal') || document.querySelector('.modal:not(.hidden)');
-                if (modal) modal.classList.add('hidden');
+    const isExpense = formId.includes('expense') || formAction.includes('expense') || data.type === 'expenses';
+    const financeType = isExpense ? 'expenses' : 'revenues';
 
-                // تحديث خفيف للصفحة أو إعادة جلب البيانات لتظهر في الجدول فوراً
-                location.reload(); 
-            } else {
-                alert('فشل حفظ البيانات في السحابة');
+    const payload = {
+        ...data,
+        type: financeType,
+        createdAt: data.createdAt || new Date().toISOString()
+    };
+
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : 'https://safira-logistic.vercel.app/api';
+    const apiBase = rawBase.replace(/\/+$/, '');
+
+    try {
+        const response = await fetch(`${apiBase}/finance`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        if (response.ok) {
+            form.reset();
+
+            // إغلاق المودال إن وُجد (سواء بكلاس .modal أو حاوية fixed inset-0)
+            const modal = form.closest('.modal') || form.closest('[id*="Modal"]') || document.querySelector('.modal:not(.hidden)');
+            if (modal) {
+                if (modal.classList.contains('modal')) {
+                    modal.classList.add('hidden');
+                } else {
+                    modal.remove();
+                }
             }
-        } catch (error) {
-            console.error("Treasury form submit error:", error);
+
+            // إعادة تحميل البيانات سحابياً إذا وُجدت دالة الجلب، وإلا تحديث الصفحة
+            if (typeof loadFinanceData === 'function') {
+                await loadFinanceData();
+            } else {
+                location.reload();
+            }
+        } else {
+            const errText = await response.text().catch(() => '');
+            console.error('Finance POST failed:', response.status, errText);
+            alert('فشل حفظ البيانات في السحابة');
         }
+    } catch (error) {
+        console.error("Treasury form submit error:", error);
+        alert('تعذر الاتصال بالخادم، تحقق من الشبكة أو إعدادات CORS');
     }
 });
-
 // ==========================================
 // استيراد الإكسيل بقراءة دقيقة للمنطقة والأسعار
 // ==========================================
