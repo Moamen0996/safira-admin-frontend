@@ -3849,9 +3849,77 @@ document.addEventListener('DOMContentLoaded', renderWarehouseReturns);
 // ==========================================
 let currentDeleteCategory = 'shipments'; // القسم الافتراضي
 
+function getSoftDeleteStorageKey(category) {
+    return `safira_deleted_${category}`;
+}
+
+function getAllSoftDeletedForCategory(category) {
+    const primaryKey = getSoftDeleteStorageKey(category);
+    let items = [];
+
+    try {
+        const raw = JSON.parse(localStorage.getItem(primaryKey));
+        if (Array.isArray(raw)) items = items.concat(raw);
+    } catch (e) {}
+
+    // دمج أي مفاتيح قديمة أو بديلة خاصة بالمالية أو الأقسام الأخرى إن وُجدت
+    const fallbackKeysByCategory = {
+        finance: ['safira_deleted_incomes', 'safira_deleted_expenses', 'deleted_finance', 'deletedFinance'],
+        shipments: ['deleted_shipments', 'deletedShipments'],
+        merchants: ['deleted_merchants', 'deletedMerchants'],
+        couriers: ['deleted_couriers', 'deletedCouriers']
+    };
+
+    const extraKeys = fallbackKeysByCategory[category] || [];
+    extraKeys.forEach(k => {
+        try {
+            const extra = JSON.parse(localStorage.getItem(k));
+            if (Array.isArray(extra)) {
+                extra.forEach(entry => {
+                    const id = entry?.id || entry?._id || entry?.code;
+                    const exists = items.some(x => String(x?.id || x?._id || x?.code) === String(id));
+                    if (!exists) items.push(entry);
+                });
+            }
+        } catch (e) {}
+    });
+
+    return items;
+}
+
+function recordSoftDelete(category, item, reason = 'لم يتم ذكر السبب', deletedBy = null) {
+    if (!category || !item) return;
+    const key = getSoftDeleteStorageKey(category);
+    let list = [];
+    try {
+        const parsed = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(parsed)) list = parsed;
+    } catch (e) {}
+
+    const actor =
+        deletedBy ||
+        (typeof currentUser !== 'undefined' && (currentUser?.name || currentUser?.username)) ||
+        'النظام';
+
+    const archivedItem = {
+        ...item,
+        _archiveCategory: category,
+        deletedAt: item.deletedAt || new Date().toLocaleString('ar-EG'),
+        deletedBy: item.deletedBy || actor,
+        deleteReason: item.deleteReason || reason
+    };
+
+    list.unshift(archivedItem);
+    localStorage.setItem(key, JSON.stringify(list));
+
+    if (currentDeleteCategory === category) {
+        renderSoftDeleteData();
+    }
+}
+
 function switchDeleteTab(category) {
     currentDeleteCategory = category;
-    
+
     // تحديث شكل الأزرار النشطة
     ['shipments', 'merchants', 'couriers', 'finance'].forEach(cat => {
         const btn = document.getElementById(`delTab-${cat}`);
@@ -3863,7 +3931,7 @@ function switchDeleteTab(category) {
             }
         }
     });
-    
+
     renderSoftDeleteData();
 }
 
@@ -3871,19 +3939,28 @@ function filterSoftDeletes() {
     renderSoftDeleteData();
 }
 
+function getCategoryArabicLabel(category) {
+    const labels = {
+        shipments: 'شحنات',
+        merchants: 'تجار',
+        couriers: 'مناديب',
+        finance: 'مالية'
+    };
+    return labels[category] || category;
+}
+
 function renderSoftDeleteData() {
     const container = document.getElementById('softDeleteCardsContainer');
     if (!container) return;
 
-    // جلب العناصر المحذوفة من التخزين المحلي بناءً على القسم الحالي
-    let deletedItems = JSON.parse(localStorage.getItem(`safira_deleted_${currentDeleteCategory}`)) || [];
+    let deletedItems = getAllSoftDeletedForCategory(currentDeleteCategory);
 
     // تطبيق فلتر البحث المرن
     const searchInput = document.getElementById('softDeleteSearchInput');
     const searchQuery = searchInput ? searchInput.value.toLowerCase().trim() : '';
-    
+
     if (searchQuery) {
-        deletedItems = deletedItems.filter(item => 
+        deletedItems = deletedItems.filter(item =>
             JSON.stringify(item).toLowerCase().includes(searchQuery)
         );
     }
@@ -3893,20 +3970,28 @@ function renderSoftDeleteData() {
         return;
     }
 
-    container.innerHTML = deletedItems.map(item => `
+    const catLabel = getCategoryArabicLabel(currentDeleteCategory);
+
+    container.innerHTML = deletedItems.map((item, index) => {
+        const safeId = String(item.id || item._id || item.code || index);
+        const displayTitle = item.name || item.title || item.clientName || item.customer || item.desc || '---';
+        const displayValue = item.amount ?? item.totalAmount ?? item.cost ?? item.type ?? '---';
+        const displayAmountSuffix = (typeof item.amount !== 'undefined' || typeof item.totalAmount !== 'undefined') ? ' ج.م' : '';
+
+        return `
         <div class="bg-white rounded-2xl p-4 border border-rose-200 shadow-sm space-y-3 relative overflow-hidden">
             <!-- شريط علوي يوضح نوع العنصر وكوده -->
             <div class="flex justify-between items-center border-b border-slate-100 pb-2">
                 <span class="bg-rose-50 text-rose-700 px-2.5 py-1 rounded-lg text-[10px] font-black">
-                    <i class="fa-solid fa-ban ml-1"></i> محذوف (${currentDeleteCategory})
+                    <i class="fa-solid fa-ban ml-1"></i> محذوف (${catLabel})
                 </span>
-                <span class="text-xs font-mono font-bold text-slate-600">الكود: ${item.code || item.id || '---'}</span>
+                <span class="text-xs font-mono font-bold text-slate-600">الكود: ${item.code || item.id || item._id || '---'}</span>
             </div>
 
             <!-- تفاصيل البيانات الأساسية -->
             <div class="grid grid-cols-2 gap-2 text-xs">
-                <div><span class="text-slate-400">الاسم / البيان:</span> <span class="font-bold text-slate-800">${item.name || item.title || item.clientName || item.customer || '---'}</span></div>
-                <div><span class="text-slate-400">القيمة / النوع:</span> <span class="font-bold text-slate-800">${item.amount || item.totalAmount || item.type || '---'}</span></div>
+                <div><span class="text-slate-400">الاسم / البيان:</span> <span class="font-bold text-slate-800">${displayTitle}</span></div>
+                <div><span class="text-slate-400">القيمة / النوع:</span> <span class="font-bold text-slate-800">${displayValue}${displayAmountSuffix}</span></div>
             </div>
 
             <!-- تفاصيل الدورة الكاملة (متى أُضيف ومَنْ أضافه) -->
@@ -3929,47 +4014,75 @@ function renderSoftDeleteData() {
 
             <!-- زر الاسترجاع السريع -->
             <div class="flex justify-end pt-2 border-t border-slate-100">
-                <button onclick="restoreDeletedItem('${currentDeleteCategory}', '${item.id || item.code || item._id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
+                <button onclick="restoreDeletedItem('${currentDeleteCategory}', '${safeId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
                     <i class="fa-solid fa-rotate-left"></i> استعادة العنصر
                 </button>
             </div>
         </div>
-    `).join('');
+    `;
+    }).join('');
 }
 
 // دالة استعادة العنصر المحذوف وإعادته للنظام الأساسي
 function restoreDeletedItem(category, itemId) {
     if (!confirm(`هل أنت متأكد من رغبتك في استعادة هذا العنصر (${itemId}) إلى النظام؟`)) return;
 
-    let deletedList = JSON.parse(localStorage.getItem(`safira_deleted_${category}`)) || [];
+    const primaryKey = getSoftDeleteStorageKey(category);
+    let deletedList = [];
+    try {
+        const parsed = JSON.parse(localStorage.getItem(primaryKey));
+        if (Array.isArray(parsed)) deletedList = parsed;
+    } catch (e) {}
+
     const itemIndex = deletedList.findIndex(x => String(x.id || x.code || x._id) === String(itemId));
 
     if (itemIndex > -1) {
         const restoredItem = deletedList.splice(itemIndex, 1)[0];
-        
-        // حفظ القائمة بعد التصفية في الأرشيف
-        localStorage.setItem(`safira_deleted_${category}`, JSON.stringify(deletedList));
+        delete restoredItem.deletedAt;
+        delete restoredItem.deletedBy;
+        delete restoredItem.deleteReason;
+        delete restoredItem._archiveCategory;
 
-        // إرجاع العنصر لمصفوفة البيانات النشطة في التطبيق
+        localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+
+        if (typeof appData === 'undefined' || !appData) {
+            window.appData = {};
+        }
+
         if (category === 'shipments') {
-            if (!appData.shipments) appData.shipments = [];
+            if (!Array.isArray(appData.shipments)) appData.shipments = [];
             restoredItem.isDeleted = false;
             appData.shipments.unshift(restoredItem);
             if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
         } else if (category === 'merchants') {
-            if (!appData.merchants) appData.merchants = [];
+            if (!Array.isArray(appData.merchants)) appData.merchants = [];
             appData.merchants.unshift(restoredItem);
             if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
         } else if (category === 'couriers') {
-            if (!appData.couriers) appData.couriers = [];
+            if (!Array.isArray(appData.couriers)) appData.couriers = [];
             appData.couriers.unshift(restoredItem);
             if (typeof renderCouriersSection === 'function') renderCouriersSection();
+        } else if (category === 'finance') {
+            const isExpense =
+                restoredItem.type === 'expenses' ||
+                restoredItem.type === 'expense' ||
+                String(restoredItem.id || '').startsWith('EXP');
+
+            if (isExpense) {
+                if (!Array.isArray(appData.expenses)) appData.expenses = [];
+                appData.expenses.unshift(restoredItem);
+            } else {
+                if (!Array.isArray(appData.incomes)) appData.incomes = [];
+                appData.incomes.unshift(restoredItem);
+            }
+            if (typeof renderFinancePage === 'function') renderFinancePage();
         }
 
-        // حفظ وتحديث عام
         if (typeof saveData === 'function') saveData(appData);
         renderSoftDeleteData();
-        showNotification("تم استعادة العنصر بنجاح إلى النظام 🚀", "success");
+        if (typeof showNotification === 'function') {
+            showNotification("تم استعادة العنصر بنجاح إلى النظام 🚀", "success");
+        }
     }
 }
 
@@ -3978,8 +4091,9 @@ window.switchDeleteTab = switchDeleteTab;
 window.filterSoftDeletes = filterSoftDeletes;
 window.renderSoftDeleteData = renderSoftDeleteData;
 window.restoreDeletedItem = restoreDeletedItem;
+window.recordSoftDelete = recordSoftDelete;
 
-// استدعاء أولي لتعبئة كروت المحذوفات لو فتح المستخدم صفحة الإعدادات
+// استدعاء أولي لتعبئة كروت المحذوفات عند فتح الصفحة
 document.addEventListener("DOMContentLoaded", () => {
     setTimeout(renderSoftDeleteData, 500);
 });
