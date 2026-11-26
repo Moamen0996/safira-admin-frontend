@@ -4572,21 +4572,59 @@ window.approveSettlement = async function(id) {
 };
 
 
-function renderFinancePage() {
-    ensureAppDataStructure();
+async function renderFinancePage() {
+    if (typeof ensureAppDataStructure === 'function') {
+        ensureAppDataStructure();
+    }
+
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : 'https://safira-logistic.vercel.app/api';
+    const apiBase = rawBase.replace(/\/+$/, '');
+
+    try {
+        const res = await fetch(`${apiBase}/finance`, {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store'
+        });
+
+        if (res.ok) {
+            const payload = await res.json();
+            // دعم أكثر من شكل محتمل لرد الـ API (مصفوفة مباشرة أو كائن بداخله incomes/expenses أو items/data)
+            const list = Array.isArray(payload)
+                ? payload
+                : (Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.data) ? payload.data : null));
+
+            if (list) {
+                appData.incomes = list.filter(i => i.type === 'revenues' || i.type === 'income');
+                appData.expenses = list.filter(i => i.type === 'expenses' || i.type === 'expense');
+            } else {
+                if (Array.isArray(payload.incomes)) appData.incomes = payload.incomes;
+                else if (Array.isArray(payload.revenues)) appData.incomes = payload.revenues;
+
+                if (Array.isArray(payload.expenses)) appData.expenses = payload.expenses;
+            }
+        }
+    } catch (err) {
+        console.error('Failed to load finance data:', err);
+    }
 
     const incomeBody = document.getElementById('incomeTableBody');
     let totalIn = 0;
     if (incomeBody) {
         incomeBody.innerHTML = (appData.incomes || []).map(item => {
-            totalIn += parseFloat(item.amount) || 0;
+            const amt = parseFloat(item.amount) || 0;
+            totalIn += amt;
+            const itemId = item._id || item.id || '';
+            const itemDate = item.date || (item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-EG') : '-');
             return `
                 <tr class="border-b hover:bg-slate-50 transition">
-                    <td class="p-3 font-bold text-slate-900">${item.title}</td>
-                    <td class="p-3 font-mono font-bold text-emerald-600">+${item.amount} ج.م</td>
+                    <td class="p-3 font-bold text-slate-900">${item.title || '-'}</td>
+                    <td class="p-3 font-mono font-bold text-emerald-600">+${amt} ج.م</td>
                     <td class="p-3"><span class="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md">${item.category || 'إيراد'}</span></td>
-                    <td class="p-3 text-slate-500">${item.date}</td>
-                    <td class="p-3"><button onclick="deleteIncome(${item.id})" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
+                    <td class="p-3 text-slate-500">${itemDate}</td>
+                    <td class="p-3"><button onclick="deleteIncome('${itemId}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
                 </tr>
             `;
         }).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد إيرادات مسجلة</td></tr>`;
@@ -4596,14 +4634,17 @@ function renderFinancePage() {
     let totalOut = 0;
     if (expenseBody) {
         expenseBody.innerHTML = (appData.expenses || []).map(item => {
-            totalOut += parseFloat(item.amount) || 0;
+            const amt = parseFloat(item.amount) || 0;
+            totalOut += amt;
+            const itemId = item._id || item.id || '';
+            const itemDate = item.date || (item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-EG') : '-');
             return `
                 <tr class="border-b hover:bg-slate-50 transition">
-                    <td class="p-3 font-bold text-slate-900">${item.title || item.desc}</td>
-                    <td class="p-3 font-mono font-bold text-rose-600">-${item.amount} ج.م</td>
+                    <td class="p-3 font-bold text-slate-900">${item.title || item.desc || '-'}</td>
+                    <td class="p-3 font-mono font-bold text-rose-600">-${amt} ج.م</td>
                     <td class="p-3 text-slate-600">${item.person || item.type || 'تشغيلي'}</td>
-                    <td class="p-3 text-slate-500">${item.date}</td>
-                    <td class="p-3"><button onclick="deleteExpense(${item.id})" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
+                    <td class="p-3 text-slate-500">${itemDate}</td>
+                    <td class="p-3"><button onclick="deleteExpense('${itemId}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
                 </tr>
             `;
         }).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد مصروفات مسجلة</td></tr>`;
@@ -4611,7 +4652,7 @@ function renderFinancePage() {
 
     if (document.getElementById('financeTotalIn')) document.getElementById('financeTotalIn').innerText = totalIn + " ج.م";
     if (document.getElementById('financeTotalOut')) document.getElementById('financeTotalOut').innerText = totalOut + " ج.م";
-    
+
     const netBalance = totalIn - totalOut;
     const netBalanceEl = document.getElementById('financeNetBalance');
     if (netBalanceEl) {
@@ -4619,7 +4660,6 @@ function renderFinancePage() {
         netBalanceEl.className = `text-xl font-black mt-1 ${netBalance >= 0 ? 'text-safira-600' : 'text-rose-600'}`;
     }
 }
-
 function openAddIncomeModal() {
     const modal = document.getElementById('addIncomeModal');
     if (modal) {
