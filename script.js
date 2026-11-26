@@ -4938,64 +4938,118 @@ document.addEventListener("DOMContentLoaded", function() {
 });
 
 
-// اعتراض أي عملية حفظ أو النقر على أزرار الحفظ في قسم الخزينة لمنع الريفريش وضياع البيانات
-document.addEventListener("click", async function(e) {
+// اعتراض أزرار الحفظ والإضافة الخاصة بالخزينة والإيرادات والمصروفات فقط
+document.addEventListener("click", async function (e) {
     const target = e.target.closest('button, input[type="submit"]');
     if (!target) return;
 
-    const btnText = target.innerText || target.value || '';
+    const btnText = (target.innerText || target.value || '').trim();
     const parentForm = target.closest('form');
+    const modalOrSection = target.closest('#addIncomeModal, #addExpenseModal, #treasuryModal, #treasury, .treasury-section, [id*="income"], [id*="expense"], [id*="revenue"], [id*="treasury"]');
 
-    // التحقق مما إذا كان الزر خاصاً بحفظ إيراد أو مصروف أو خزينة
-    if (
-        btnText.includes('حفظ') || 
-        btnText.includes('إضافة') || 
-        (parentForm && (parentForm.id.toLowerCase().includes('revenue') || parentForm.id.toLowerCase().includes('expense') || parentForm.id.toLowerCase().includes('treasury')))
-    ) {
-        if (parentForm) {
-            e.preventDefault(); // 🛑 منع إعادة تحميل الصفحة تماماً
+    const isTreasuryAction = Boolean(
+        modalOrSection ||
+        (parentForm && (
+            (parentForm.id && /revenue|income|expense|treasury/i.test(parentForm.id)) ||
+            (parentForm.action && /revenue|income|expense|treasury|finance/i.test(parentForm.action))
+        ))
+    );
 
-            const formData = new FormData(parentForm);
-            const data = Object.fromEntries(formData.entries());
+    if (!isTreasuryAction) return;
+    if (!/حفظ|إضافة|تسجيل|تأكيد/i.test(btnText)) return;
 
-const isExpense =
-            (parentForm.id && parentForm.id.toLowerCase().includes('expense')) ||
-            (parentForm.action && parentForm.action.toLowerCase().includes('expense')) ||
-            data.type === 'expenses';
+    e.preventDefault();
+    e.stopPropagation();
 
-        const financeType = isExpense ? 'expenses' : 'revenues';
-        const payload = {
-            ...data,
-            type: financeType,
-            createdAt: data.createdAt || new Date().toISOString()
-        };
+    const container = parentForm || modalOrSection || document;
+    let data = {};
 
-        try {
-            const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-                ? API_BASE_URL
-                : 'https://safira-logistic.vercel.app/api';
-            const apiBase = rawBase.replace(/\/+$/, '');
+    if (parentForm) {
+        data = Object.fromEntries(new FormData(parentForm).entries());
+    }
 
-            const response = await fetch(`${apiBase}/finance`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+    // قراءة الحقول سواء كانت داخل form أو inputs عادية داخل المودال
+    const getVal = (selectors) => {
+        for (const sel of selectors) {
+            const el = container.querySelector(sel) || document.querySelector(sel);
+            if (el && String(el.value || '').trim() !== '') return String(el.value).trim();
+        }
+        return '';
+    };
+
+    const title = data.title || data.name || data.desc || data.description ||
+        getVal(['input[name="title"]', '#incomeTitle', '#expenseTitle', '#revenueTitle', 'input[placeholder*="بيان"]', 'input[placeholder*="عنوان"]', 'input[placeholder*="بند"]', 'input[type="text"]']);
+
+    const amountRaw = data.amount || data.value || data.price ||
+        getVal(['input[name="amount"]', '#incomeAmount', '#expenseAmount', '#revenueAmount', 'input[placeholder*="مبلغ"]', 'input[type="number"]']);
+
+    const category = data.category || data.type || data.person ||
+        getVal(['select[name="category"]', 'input[name="category"]', '#incomeCategory', '#expenseCategory', '#revenueCategory', 'input[placeholder*="تصنيف"]', 'select']);
+
+    const amount = parseFloat(amountRaw);
+    if (!title || isNaN(amount) || amount <= 0) {
+        alert('من فضلك أدخل البيان والمبلغ بشكل صحيح');
+        return;
+    }
+
+    const isExpense = Boolean(
+        target.closest('#addExpenseModal') ||
+        (parentForm && parentForm.id && /expense/i.test(parentForm.id)) ||
+        /مصروف/i.test(btnText) ||
+        data.type === 'expenses'
+    );
+
+    const financeType = isExpense ? 'expenses' : 'revenues';
+    const payload = {
+        ...data,
+        type: financeType,
+        title,
+        amount,
+        category: category || (isExpense ? 'تشغيلي' : 'ارباح'),
+        date: data.date || new Date().toISOString().slice(0, 10),
+        createdAt: data.createdAt || new Date().toISOString()
+    };
+
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : 'https://safira-logistic.vercel.app/api';
+    const apiBase = rawBase.replace(/\/+$/, '');
+
+    try {
+        const response = await fetch(`${apiBase}/finance`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        const resJson = await response.json().catch(() => null);
+        console.log('Finance POST result:', response.status, resJson);
+
+        if (response.ok) {
+            if (parentForm) parentForm.reset();
+            container.querySelectorAll('input, textarea').forEach(inp => {
+                if (inp.type !== 'button' && inp.type !== 'submit') inp.value = '';
             });
 
-            if (response.ok) {
-                parentForm.reset();
-                const modal = parentForm.closest('.modal') || parentForm.closest('[id*="Modal"]') || document.querySelector('.modal:not(.hidden)');
-                if (modal) modal.classList.add('hidden');
-
-                // تحديث الصفحة برمجياً بعد نجاح الحفظ لضمان ظهور البيانات في الجدول
-                setTimeout(() => location.reload(), 300);
-            } else {
-                alert('فشل حفظ البيانات في السحابة');
+            if (modalOrSection) {
+                modalOrSection.classList.add('hidden');
+                modalOrSection.style.display = 'none';
             }
-        } catch (error) {
-            console.error("Treasury click save error:", error);
+
+            if (typeof showNotification === 'function') {
+                showNotification(isExpense ? 'تم حفظ المصروف بنجاح' : 'تم حفظ الإيراد بنجاح', 'success');
+            }
+
+            // تحديث الجدول والأرصدة فوراً دون إعادة تحميل الصفحة كاملة
+            if (typeof renderFinancePage === 'function') {
+                await renderFinancePage();
+            }
+        } else {
+            alert('فشل حفظ البيانات في السحابة');
         }
-        }
+    } catch (error) {
+        console.error('Treasury click save error:', error);
+        alert('حدث خطأ أثناء الاتصال بالخادم');
     }
 });
 
