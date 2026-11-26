@@ -4869,7 +4869,7 @@ function closeAddExpenseModal() {
     if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
 }
 
-function deleteIncome(id, reason = 'تم حذف الإيراد من سجل الخزينة') {
+async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل الخزينة') {
     if (!id) return;
     if (typeof appData === 'undefined' || !Array.isArray(appData.incomes)) return;
 
@@ -4896,9 +4896,24 @@ function deleteIncome(id, reason = 'تم حذف الإيراد من سجل ال�
     if (typeof showNotification === 'function') {
         showNotification("تم نقل الإيراد إلى سجل المحذوفات الناعمة", "success");
     }
+
+    try {
+        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? API_BASE_URL
+            : 'https://safira-logistic.vercel.app/api';
+        const apiBase = rawBase.replace(/\/+$/, '');
+        const targetId = removedItem._id || removedItem.id;
+        if (targetId) {
+            await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=revenues`, {
+                method: 'DELETE'
+            }).catch(() => null);
+        }
+    } catch (e) {
+        console.log('Cloud finance delete note:', e);
+    }
 }
 
-function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
+async function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
     if (!id) return;
     if (typeof appData === 'undefined' || !Array.isArray(appData.expenses)) return;
 
@@ -4924,6 +4939,21 @@ function deleteExpense(id, reason = 'تم حذف المصروف من سجل ال
 
     if (typeof showNotification === 'function') {
         showNotification("تم نقل المصروف إلى سجل المحذوفات الناعمة", "success");
+    }
+
+    try {
+        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? API_BASE_URL
+            : 'https://safira-logistic.vercel.app/api';
+        const apiBase = rawBase.replace(/\/+$/, '');
+        const targetId = removedItem._id || removedItem.id;
+        if (targetId) {
+            await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=expenses`, {
+                method: 'DELETE'
+            }).catch(() => null);
+        }
+    } catch (e) {
+        console.log('Cloud finance delete note:', e);
     }
 }
 
