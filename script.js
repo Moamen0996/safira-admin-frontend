@@ -4918,30 +4918,38 @@ document.addEventListener("click", async function(e) {
             const formData = new FormData(parentForm);
             const data = Object.fromEntries(formData.entries());
 
-            const isExpense = parentForm.id.toLowerCase().includes('expense');
-            const endpoint = isExpense ? '/api/expenses' : '/api/revenues';
+const financeType = isExpense ? 'expenses' : 'revenues';
+        const payload = {
+            ...data,
+            type: financeType,
+            createdAt: data.createdAt || new Date().toISOString()
+        };
 
-            try {
-                const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-                const response = await fetch(`${apiBase}${isExpense ? '/expenses' : '/revenues'}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(data)
-                });
+        try {
+            const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+                ? API_BASE_URL
+                : 'https://safira-logistic.vercel.app/api';
+            const apiBase = rawBase.replace(/\/+$/, '');
 
-                if (response.ok) {
-                    parentForm.reset();
-                    const modal = parentForm.closest('.modal') || document.querySelector('.modal:not(.hidden)');
-                    if (modal) modal.classList.add('hidden');
-                    
-                    // تحديث الصفحة برمجياً بعد نجاح الحفظ لضمان ظهور البيانات في الجدول
-                    setTimeout(() => location.reload(), 300);
-                } else {
-                    alert('فشل حفظ البيانات في السحابة');
-                }
-            } catch (error) {
-                console.error("Treasury click save error:", error);
+            const response = await fetch(`${apiBase}/finance`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (response.ok) {
+                parentForm.reset();
+                const modal = parentForm.closest('.modal') || parentForm.closest('[id*="Modal"]') || document.querySelector('.modal:not(.hidden)');
+                if (modal) modal.classList.add('hidden');
+
+                // تحديث الصفحة برمجياً بعد نجاح الحفظ لضمان ظهور البيانات في الجدول
+                setTimeout(() => location.reload(), 300);
+            } else {
+                alert('فشل حفظ البيانات في السحابة');
             }
+        } catch (error) {
+            console.error("Treasury click save error:", error);
+        }
         }
     }
 });
