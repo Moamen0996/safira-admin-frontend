@@ -4918,7 +4918,12 @@ document.addEventListener("click", async function(e) {
             const formData = new FormData(parentForm);
             const data = Object.fromEntries(formData.entries());
 
-const financeType = isExpense ? 'expenses' : 'revenues';
+const isExpense =
+            (parentForm.id && parentForm.id.toLowerCase().includes('expense')) ||
+            (parentForm.action && parentForm.action.toLowerCase().includes('expense')) ||
+            data.type === 'expenses';
+
+        const financeType = isExpense ? 'expenses' : 'revenues';
         const payload = {
             ...data,
             type: financeType,
@@ -4953,7 +4958,6 @@ const financeType = isExpense ? 'expenses' : 'revenues';
         }
     }
 });
-
 
 
 // دالة جلب بيانات المناديب وتحديث الخريطة
