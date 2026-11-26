@@ -3204,18 +3204,46 @@ async function approveReturn(id) {
     }
 }
 
+function normalizePhoneKey(phone) {
+    let digits = String(phone || '').replace(/\D+/g, '');
+    if (digits.startsWith('20') && digits.length > 10) {
+        digits = digits.slice(2);
+    } else if (digits.startsWith('0') && digits.length === 11) {
+        digits = digits.slice(1);
+    }
+    return digits;
+}
+
+function getShipmentCustomerName(s) {
+    return s.customer || s.recipientName || s.customerName || 'عميل بدون اسم';
+}
+
+function getShipmentPhone(s) {
+    return s.phone || s.customerPhone || s.recipientPhone || '';
+}
+
+function getShipmentKey(s, idx = 0) {
+    return String(s.id || s._id || `shipment-${idx}`);
+}
+
 function renderCustomersList() {
     const container = document.getElementById('customersListContainer');
     if (!container) return;
 
-    const customersMap = {};
-    appData.shipments.forEach(s => {
-        if (s.phone && !customersMap[s.phone]) {
-            customersMap[s.phone] = { name: s.customer || s.recipientName, phone: s.phone, city: s.city, shipmentId: s.id || s._id };
-        }
+    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
+
+    const customers = shipments.map((s, idx) => {
+        const rawPhone = getShipmentPhone(s);
+        const shipmentKey = getShipmentKey(s, idx);
+        return {
+            shipmentKey,
+            name: getShipmentCustomerName(s),
+            phone: rawPhone || 'غير مسجل',
+            city: s.city || 'غير محدد',
+            status: s.status || ''
+        };
     });
 
-    const customers = Object.values(customersMap);
     const badge = document.getElementById('customerCountBadge');
     if (badge) badge.innerText = customers.length;
 
@@ -3225,9 +3253,12 @@ function renderCustomersList() {
     }
 
     container.innerHTML = customers.map(c => `
-        <div onclick="selectCustomerForChat('${c.phone}')" class="p-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 transition cursor-pointer flex justify-between items-center">
+        <div onclick="selectCustomerForChat('${c.shipmentKey}')" class="p-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 transition cursor-pointer flex justify-between items-center">
             <div>
-                <div class="font-bold text-slate-800 text-xs">${c.name}</div>
+                <div class="font-bold text-slate-800 text-xs flex items-center gap-2">
+                    <span>${c.name}</span>
+                    <span class="px-1.5 py-0.5 text-[10px] rounded-md bg-slate-100 text-slate-600 font-mono">#${c.shipmentKey}</span>
+                </div>
                 <p class="text-[10px] text-slate-500 font-mono">${c.phone} | ${c.city}</p>
             </div>
             <i class="fa-solid fa-chevron-left text-xs text-slate-400"></i>
@@ -3235,24 +3266,53 @@ function renderCustomersList() {
     `).join('');
 }
 
-function selectCustomerForChat(phone) {
-    const s = appData.shipments.find(x => x.phone === phone);
+function selectCustomerForChat(shipmentOrPhoneKey) {
+    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
+    const keyStr = String(shipmentOrPhoneKey || '');
+    const targetPhoneKey = normalizePhoneKey(keyStr);
+
+    let s = shipments.find((x, idx) => getShipmentKey(x, idx) === keyStr);
+    if (!s) {
+        const matchingByPhone = shipments.filter(x => {
+            const p = getShipmentPhone(x);
+            return p === keyStr || (targetPhoneKey && normalizePhoneKey(p) === targetPhoneKey);
+        });
+        s = matchingByPhone[matchingByPhone.length - 1];
+    }
     if (!s) return;
 
-    activeChatCustomerId = phone;
-    document.getElementById('activeCustomerInitial').innerText = (s.customer || s.recipientName || "C").charAt(0);
-    document.getElementById('activeCustomerName').innerText = s.customer || s.recipientName;
-    document.getElementById('activeCustomerPhone').innerText = "رقم الهاتف: " + s.phone + " | محافظة: " + s.city;
-    document.getElementById('whatsappActionContainer').classList.remove('hidden');
-    
-    document.getElementById('chatMessageInput').disabled = false;
-    document.getElementById('sendChatBtn').disabled = false;
+    const sIdx = shipments.indexOf(s);
+    const shipmentCode = getShipmentKey(s, sIdx >= 0 ? sIdx : 0);
+    const displayPhone = getShipmentPhone(s) || 'غير مسجل';
+    const customerName = getShipmentCustomerName(s);
+    const shipmentAmount = s.amount ?? s.cost ?? 0;
 
+    activeChatCustomerId = shipmentCode;
+
+    const initialEl = document.getElementById('activeCustomerInitial');
+    const nameEl = document.getElementById('activeCustomerName');
+    const phoneEl = document.getElementById('activeCustomerPhone');
+    const waContainer = document.getElementById('whatsappActionContainer');
+    const msgInput = document.getElementById('chatMessageInput');
+    const sendBtn = document.getElementById('sendChatBtn');
     const chatArea = document.getElementById('chatMessagesArea');
+
+    if (initialEl) initialEl.innerText = customerName.charAt(0) || "C";
+    if (nameEl) nameEl.innerText = `${customerName} (#${shipmentCode})`;
+    if (phoneEl) phoneEl.innerText = "رقم الهاتف: " + displayPhone + " | محافظة: " + (s.city || "-");
+    if (waContainer) waContainer.classList.remove('hidden');
+    if (msgInput) msgInput.disabled = false;
+    if (sendBtn) sendBtn.disabled = false;
+
+    if (!chatArea) return;
     chatArea.className = "flex-grow overflow-y-auto p-4 space-y-3 flex flex-col items-start text-xs bg-white rounded-xl border";
-    
-    let msgs = appData.chatMessages[phone] || [
-        { sender: 'system', text: `مرحباً بك أ/ ${s.customer || s.recipientName}، شحنتك رقم #${s.id || s._id} بمبلغ ${s.amount || s.cost} ج.م جاري توصيلها إليك بواسطة سفيرة للخدمات اللوجستية.` }
+
+    appData.chatMessages = appData.chatMessages || {};
+    let msgs = appData.chatMessages[shipmentCode] || [
+        {
+            sender: 'system',
+            text: `مرحباً بك أ/ ${customerName}، شحنتك رقم #${shipmentCode} بمبلغ ${shipmentAmount} ج.م جاري توصيلها إليك بواسطة سفيرة للخدمات اللوجستية.`
+        }
     ];
 
     chatArea.innerHTML = msgs.map(m => `
@@ -3265,9 +3325,10 @@ function selectCustomerForChat(phone) {
 
 function sendChatMessage() {
     const input = document.getElementById('chatMessageInput');
-    const txt = input.value.trim();
+    const txt = input ? input.value.trim() : '';
     if (!txt || !activeChatCustomerId) return;
 
+    appData.chatMessages = appData.chatMessages || {};
     if (!appData.chatMessages[activeChatCustomerId]) {
         appData.chatMessages[activeChatCustomerId] = [];
     }
@@ -3278,14 +3339,22 @@ function sendChatMessage() {
 
 function sendWhatsAppMessage() {
     if (!activeChatCustomerId) return;
-    const s = appData.shipments.find(x => x.phone === activeChatCustomerId);
+    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
+    const keyStr = String(activeChatCustomerId);
+    const s = shipments.find((x, idx) => getShipmentKey(x, idx) === keyStr);
     if (!s) return;
 
-    const msg = `مرحباً أ/ ${s.customer || s.recipientName}، معك شركة سفيرة للشحن. تفاصيل شحنتك رقم #${s.id || s._id}: المبلغ المطلوب ${s.amount || s.cost} ج.م، العنوان: ${s.city} - ${s.address}. شكرا لتعاملكم معنا!`;
-    const url = `https://wa.me/2${s.phone}?text=${encodeURIComponent(msg)}`;
+    const sIdx = shipments.indexOf(s);
+    const customerName = getShipmentCustomerName(s);
+    const shipmentCode = getShipmentKey(s, sIdx >= 0 ? sIdx : 0);
+    const shipmentAmount = s.amount ?? s.cost ?? 0;
+    const rawPhone = getShipmentPhone(s).replace(/\D+/g, '');
+    const waPhone = rawPhone.startsWith('20') ? rawPhone : `2${rawPhone.replace(/^0/, '')}`;
+
+    const msg = `مرحباً أ/ ${customerName}، معك شركة سفيرة للشحن. تفاصيل شحنتك رقم #${shipmentCode}: المبلغ المطلوب ${shipmentAmount} ج.م، العنوان: ${s.city || ''} - ${s.address || s.region || ''}. شكرا لتعاملكم معنا!`;
+    const url = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
 }
-
 // دالة شاملة لتعديل وحفظ بيانات الشحنة
 function saveEditedShipment(shipmentId) {
     // 1. جلب البيانات المدخلة من الـ Modal
