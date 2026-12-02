@@ -3076,49 +3076,55 @@ function closeEditShipmentModal() {
     if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
 }
 
+let isSavingShipment = false;
+
 async function handleSaveShipment(event) {
     event.preventDefault();
-    const id = document.getElementById('editShipmentId')?.value || window.currentEditingShipmentId;
-    if (!id) { alert("مش لاقي رقم الشحنة"); return; }
-    const old = appData.shipments.find(s => String(s.id || s._id) === String(id) || String(s.code) === String(id)) || {};
 
-    const name = document.getElementById('editCustomerName')?.value.trim() || '';
-    const phone = document.getElementById('editPhone')?.value.trim() || '';
-    const cod = Number(document.getElementById('editCOD')?.value || 0);
-    const shippingFee = Number(document.getElementById('editShippingFee')?.value || 0);
-    const notes = document.getElementById('editNotes')?.value.trim() || '';
-    const city = document.getElementById('editCity')?.value.trim() || '';
-    const region = document.getElementById('editRegion')?.value.trim() || '';
-    const address = document.getElementById('editAddress')?.value.trim() || '';
-
-    const updatedData = {
-        customer: name,
-        customerName: name,
-        recipientName: name,
-        phone: phone,
-        customerPhone: phone,
-        amount: cod,
-        cod: cod,
-        cost: cod,
-        total: cod,
-        price: cod,
-        city: city,
-        region: region,
-        address: address,
-        shippingFee: shippingFee,
-        mShip: shippingFee,
-        cShip: 0,
-        notes: notes,
-        note: notes,
-        remarks: notes,
-        courier: old.courier || '',
-        status: old.status || '',
-        merchant: old.merchant || '',
-        waybill: old.waybill || ''
-    };
+    if (isSavingShipment) return;
+    isSavingShipment = true;
 
     try {
-      const response = await fetch(`${API_BASE_URL}/shipments?id=` + encodeURIComponent(id), {
+        const id = document.getElementById('editShipmentId')?.value || window.currentEditingShipmentId;
+        if (!id) { alert("مش لاقي رقم الشحنة"); return; }
+        const old = appData.shipments.find(s => String(s.id || s._id) === String(id) || String(s.code) === String(id)) || {};
+
+        const name = document.getElementById('editCustomerName')?.value.trim() || '';
+        const phone = document.getElementById('editPhone')?.value.trim() || '';
+        const cod = Number(document.getElementById('editCOD')?.value || 0);
+        const shippingFee = Number(document.getElementById('editShippingFee')?.value || 0);
+        const notes = document.getElementById('editNotes')?.value.trim() || '';
+        const city = document.getElementById('editCity')?.value.trim() || '';
+        const region = document.getElementById('editRegion')?.value.trim() || '';
+        const address = document.getElementById('editAddress')?.value.trim() || '';
+
+        const updatedData = {
+            customer: name,
+            customerName: name,
+            recipientName: name,
+            phone: phone,
+            customerPhone: phone,
+            amount: cod,
+            cod: cod,
+            cost: cod,
+            total: cod,
+            price: cod,
+            city: city,
+            region: region,
+            address: address,
+            shippingFee: shippingFee,
+            mShip: shippingFee,
+            cShip: 0,
+            notes: notes,
+            note: notes,
+            remarks: notes,
+            courier: old.courier || '',
+            status: old.status || '',
+            merchant: old.merchant || '',
+            waybill: old.waybill || ''
+        };
+
+        const response = await fetch(`${API_BASE_URL}/shipments?id=` + encodeURIComponent(id), {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: id, _id: id, code: id, ...updatedData })
@@ -3138,6 +3144,8 @@ async function handleSaveShipment(event) {
     } catch (err) {
         console.error(err);
         alert("فشل الاتصال بالسيرفر أثناء تعديل الشحنة");
+    } finally {
+        isSavingShipment = false;
     }
 }
 
