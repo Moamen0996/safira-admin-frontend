@@ -3973,7 +3973,7 @@ function renderSoftDeleteData() {
     const catLabel = getCategoryArabicLabel(currentDeleteCategory);
 
     container.innerHTML = deletedItems.map((item, index) => {
-        const safeId = String(item.id || item._id || item.code || index);
+        const safeId = String(item._id || item.id || item.code || index);
         const displayTitle = item.name || item.title || item.clientName || item.customer || item.desc || '---';
         const displayValue = item.amount ?? item.totalAmount ?? item.cost ?? item.type ?? '---';
         const displayAmountSuffix = (typeof item.amount !== 'undefined' || typeof item.totalAmount !== 'undefined') ? ' ج.م' : '';
@@ -4012,16 +4012,93 @@ function renderSoftDeleteData() {
                 <div class="text-rose-900">💬 <strong>سبب الحذف:</strong> <span class="italic font-bold">${item.deleteReason || 'لم يتم ذكر السبب'}</span></div>
             </div>
 
-            <!-- زر الاسترجاع السريع -->
-            <div class="flex justify-end pt-2 border-t border-slate-100">
-                <button onclick="restoreDeletedItem('${currentDeleteCategory}', '${safeId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
+            <!-- أزرار الاسترجاع والحذف النهائي -->
+            <div class="flex justify-end items-center gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="restoreDeletedItem('${currentDeleteCategory}', '${safeId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
                     <i class="fa-solid fa-rotate-left"></i> استعادة العنصر
+                </button>
+                <button type="button" onclick="permanentDeleteItem('${currentDeleteCategory}', '${safeId}')" class="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
+                    <i class="fa-solid fa-trash-can"></i> حذف نهائي
                 </button>
             </div>
         </div>
     `;
     }).join('');
 }
+
+async function permanentDeleteItem(category, itemId) {
+    const primaryKey = getSoftDeleteStorageKey(category);
+    let deletedList = [];
+    try {
+        const parsed = JSON.parse(localStorage.getItem(primaryKey));
+        if (Array.isArray(parsed)) deletedList = parsed;
+    } catch (e) {}
+
+    const itemIndex = deletedList.findIndex(
+        x => String(x._id || x.id || x.code) === String(itemId)
+    );
+    if (itemIndex === -1) return;
+
+    const item = deletedList[itemIndex];
+
+    // حماية الحذف النهائي بكلمة مرور الأونر إن وجدت
+    const expectedPass = (window.appData && appData.ownerPassword) || localStorage.getItem('safira_owner_password');
+    if (expectedPass) {
+        const entered = prompt(`تحذير: سيتم حذف السجل (${itemId}) نهائياً من قاعدة البيانات MongoDB ولا يمكن استعادته.\nأدخل كلمة مرور الأونر للتأكيد:`);
+        if (entered === null) return;
+        if (entered !== expectedPass) {
+            if (typeof showNotification === 'function') {
+                showNotification('كلمة مرور الأونر غير صحيحة، تم إلغاء الحذف النهائي', 'error');
+            }
+            return;
+        }
+    } else if (!confirm(`هل أنت متأكد من الحذف النهائي للسجل (${itemId}) من قاعدة البيانات؟ لا يمكن التراجع عن هذا الإجراء.`)) {
+        return;
+    }
+
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : 'https://safira-logistic.vercel.app/api';
+    const apiBase = rawBase.replace(/\/+$/, '');
+    const targetId = item._id || item.id;
+
+    try {
+        if (category === 'finance' && targetId) {
+            const isExpense =
+                item.type === 'expenses' ||
+                item.type === 'expense' ||
+                String(item.id || '').startsWith('EXP');
+            const colType = isExpense ? 'expenses' : 'revenues';
+
+            const res = await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=${encodeURIComponent(colType)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.message || 'فشل الحذف النهائي من قاعدة البيانات');
+            }
+        }
+
+        deletedList.splice(itemIndex, 1);
+        localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+
+        if (typeof saveData === 'function' && window.appData) {
+            saveData(appData);
+        }
+        renderSoftDeleteData();
+
+        if (typeof showNotification === 'function') {
+            showNotification('تم الحذف النهائي من قاعدة البيانات بنجاح 🗑️', 'success');
+        }
+    } catch (error) {
+        console.error('Permanent Delete Error:', error);
+        if (typeof showNotification === 'function') {
+            showNotification(error.message || 'حدث خطأ أثناء الحذف النهائي من السيرفر', 'error');
+        }
+    }
+}
+
+window.permanentDeleteItem = permanentDeleteItem;
 
 // دالة استعادة العنصر المحذوف وإعادته للنظام الأساسي
 function restoreDeletedItem(category, itemId) {
@@ -4034,7 +4111,9 @@ function restoreDeletedItem(category, itemId) {
         if (Array.isArray(parsed)) deletedList = parsed;
     } catch (e) {}
 
-    const itemIndex = deletedList.findIndex(x => String(x.id || x.code || x._id) === String(itemId));
+    const itemIndex = deletedList.findIndex(
+        x => String(x._id || x.id || x.code) === String(itemId)
+    );
 
     if (itemIndex > -1) {
         const restoredItem = deletedList.splice(itemIndex, 1)[0];
@@ -4068,13 +4147,17 @@ function restoreDeletedItem(category, itemId) {
                 restoredItem.type === 'expense' ||
                 String(restoredItem.id || '').startsWith('EXP');
 
-            if (isExpense) {
-                if (!Array.isArray(appData.expenses)) appData.expenses = [];
-                appData.expenses.unshift(restoredItem);
-            } else {
-                if (!Array.isArray(appData.incomes)) appData.incomes = [];
-                appData.incomes.unshift(restoredItem);
+            const targetArray = isExpense
+                ? (Array.isArray(appData.expenses) ? appData.expenses : (appData.expenses = []))
+                : (Array.isArray(appData.incomes) ? appData.incomes : (appData.incomes = []));
+
+            const existsAlready = targetArray.some(
+                x => String((x && (x._id || x.id)) || '') === String((restoredItem && (restoredItem._id || restoredItem.id)) || '')
+            );
+            if (!existsAlready) {
+                targetArray.unshift(restoredItem);
             }
+
             if (typeof renderFinancePage === 'function') renderFinancePage();
         }
 
