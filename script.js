@@ -4760,6 +4760,19 @@ async function renderFinancePage() {
         ensureAppDataStructure();
     }
 
+const filterSoftDeletedFinance = () => {
+        if (typeof getSoftDeletedFinanceIds !== 'function') return;
+        const deletedIds = getSoftDeletedFinanceIds();
+        appData.incomes = (Array.isArray(appData.incomes) ? appData.incomes : []).filter(
+            item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
+        );
+        appData.expenses = (Array.isArray(appData.expenses) ? appData.expenses : []).filter(
+            item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
+        );
+    };
+
+    filterSoftDeletedFinance();
+    
     const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
         ? API_BASE_URL
         : 'https://safira-logistic.vercel.app/api';
@@ -4978,7 +4991,18 @@ async function deleteExpense(id, reason = 'تم حذف المصروف من سج�
 window.deleteIncome = deleteIncome;
 window.deleteExpense = deleteExpense;
 
-
+function getSoftDeletedFinanceIds() {
+    try {
+        const raw = localStorage.getItem('safira_deleted_finance') || '[]';
+        const list = JSON.parse(raw);
+        if (!Array.isArray(list)) return new Set();
+        return new Set(
+            list.flatMap(item => [item && item._id, item && item.id].filter(Boolean).map(String))
+        );
+    } catch {
+        return new Set();
+    }
+}
 
 // ==========================================
 // 2. دالة حفظ الإيرادات والمصروفات الموحدة بدون Refresh
