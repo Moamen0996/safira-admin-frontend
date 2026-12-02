@@ -5325,6 +5325,7 @@ document.addEventListener("DOMContentLoaded", function() {
     }
 });
 
+let isSavingFinance = false;
 
 // اعتراض أزرار الحفظ والإضافة الخاصة بالخزينة والإيرادات والمصروفات فقط
 document.addEventListener("click", async function (e) {
@@ -5348,62 +5349,71 @@ document.addEventListener("click", async function (e) {
 
     e.preventDefault();
     e.stopPropagation();
-
-    const container = parentForm || modalOrSection || document;
-    let data = {};
-
-    if (parentForm) {
-        data = Object.fromEntries(new FormData(parentForm).entries());
+    if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
     }
 
-    // قراءة الحقول سواء كانت داخل form أو inputs عادية داخل المودال
-    const getVal = (selectors) => {
-        for (const sel of selectors) {
-            const el = container.querySelector(sel) || document.querySelector(sel);
-            if (el && String(el.value || '').trim() !== '') return String(el.value).trim();
-        }
-        return '';
-    };
-
-    const title = data.title || data.name || data.desc || data.description ||
-        getVal(['input[name="title"]', '#incomeTitle', '#expenseTitle', '#revenueTitle', 'input[placeholder*="بيان"]', 'input[placeholder*="عنوان"]', 'input[placeholder*="بند"]', 'input[type="text"]']);
-
-    const amountRaw = data.amount || data.value || data.price ||
-        getVal(['input[name="amount"]', '#incomeAmount', '#expenseAmount', '#revenueAmount', 'input[placeholder*="مبلغ"]', 'input[type="number"]']);
-
-    const category = data.category || data.type || data.person ||
-        getVal(['select[name="category"]', 'input[name="category"]', '#incomeCategory', '#expenseCategory', '#revenueCategory', 'input[placeholder*="تصنيف"]', 'select']);
-
-    const amount = parseFloat(amountRaw);
-    if (!title || isNaN(amount) || amount <= 0) {
-        alert('من فضلك أدخل البيان والمبلغ بشكل صحيح');
-        return;
-    }
-
-    const isExpense = Boolean(
-        target.closest('#addExpenseModal') ||
-        (parentForm && parentForm.id && /expense/i.test(parentForm.id)) ||
-        /مصروف/i.test(btnText) ||
-        data.type === 'expenses'
-    );
-
-    const financeType = isExpense ? 'expenses' : 'revenues';
-    const payload = {
-        ...data,
-        type: financeType,
-        title,
-        amount,
-        category: category || (isExpense ? 'تشغيلي' : 'ارباح'),
-        date: data.date || new Date().toISOString().slice(0, 10),
-        createdAt: data.createdAt || new Date().toISOString()
-    };
-
-    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? API_BASE_URL
-        : 'https://safira-logistic.vercel.app/api';
-    const apiBase = rawBase.replace(/\/+$/, '');
+    // منع تكرار الحفظ في نفس اللحظة أو أثناء تنفيذ طلب سابق
+    if (isSavingFinance || target.dataset.saving === '1') return;
+    isSavingFinance = true;
+    target.dataset.saving = '1';
+    target.disabled = true;
 
     try {
+        const container = parentForm || modalOrSection || document;
+        let data = {};
+
+        if (parentForm) {
+            data = Object.fromEntries(new FormData(parentForm).entries());
+        }
+
+        // قراءة الحقول سواء كانت داخل form أو inputs عادية داخل المودال
+        const getVal = (selectors) => {
+            for (const sel of selectors) {
+                const el = container.querySelector(sel) || document.querySelector(sel);
+                if (el && String(el.value || '').trim() !== '') return String(el.value).trim();
+            }
+            return '';
+        };
+
+        const title = data.title || data.name || data.desc || data.description ||
+            getVal(['input[name="title"]', '#incomeTitle', '#expenseTitle', '#revenueTitle', 'input[placeholder*="بيان"]', 'input[placeholder*="عنوان"]', 'input[placeholder*="بند"]', 'input[type="text"]']);
+
+        const amountRaw = data.amount || data.value || data.price ||
+            getVal(['input[name="amount"]', '#incomeAmount', '#expenseAmount', '#revenueAmount', 'input[placeholder*="مبلغ"]', 'input[type="number"]']);
+
+        const category = data.category || data.type || data.person ||
+            getVal(['select[name="category"]', 'input[name="category"]', '#incomeCategory', '#expenseCategory', '#revenueCategory', 'input[placeholder*="تصنيف"]', 'select']);
+
+        const amount = parseFloat(amountRaw);
+        if (!title || isNaN(amount) || amount <= 0) {
+            alert('من فضلك أدخل البيان والمبلغ بشكل صحيح');
+            return;
+        }
+
+        const isExpense = Boolean(
+            target.closest('#addExpenseModal') ||
+            (parentForm && parentForm.id && /expense/i.test(parentForm.id)) ||
+            /مصروف/i.test(btnText) ||
+            data.type === 'expenses'
+        );
+
+        const financeType = isExpense ? 'expenses' : 'revenues';
+        const payload = {
+            ...data,
+            type: financeType,
+            title,
+            amount,
+            category: category || (isExpense ? 'تشغيلي' : 'ارباح'),
+            date: data.date || new Date().toISOString().slice(0, 10),
+            createdAt: data.createdAt || new Date().toISOString()
+        };
+
+        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? API_BASE_URL
+            : 'https://safira-logistic.vercel.app/api';
+        const apiBase = rawBase.replace(/\/+$/, '');
+
         const response = await fetch(`${apiBase}/finance`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5438,8 +5448,12 @@ document.addEventListener("click", async function (e) {
     } catch (error) {
         console.error('Treasury click save error:', error);
         alert('حدث خطأ أثناء الاتصال بالخادم');
+    } finally {
+        isSavingFinance = false;
+        target.dataset.saving = '0';
+        target.disabled = false;
     }
-});
+}, true);
 
 
 // دالة جلب بيانات المناديب وتحديث الخريطة
@@ -5454,12 +5468,12 @@ async function fetchCouriersLocationsSmart() {
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
-        
+
         const couriers = await response.json();
-        
+
         // تحديث الخريطة بالبيانات الجديدة دون إعادة رسم الصفحة بالكامل
         updateCouriersMapMarkers(couriers);
-        
+
     } catch (error) {
         console.error("خطأ في جلب مواقع المناديب الحية:", error);
     } finally {
@@ -5516,10 +5530,6 @@ function showLoadingScreen(isLoading) {
         }
     }
 }
-
-
-
-
 
 
 (() => {
