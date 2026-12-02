@@ -2544,52 +2544,73 @@ window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;
 // ==========================================
 // دالة حفظ أسعار الشحنات والعمولات الجديدة (للتجار والمناديب)
 // ==========================================
+let isSavingPricingRate = false;
+
 async function handleSavePricingRate(event) {
     if (event) event.preventDefault();
 
-    const cityInput = document.getElementById('pricingCity') || document.getElementById('rateCity');
-    const regionInput = document.getElementById('pricingRegion') || document.getElementById('rateRegion');
-    const typeInput = document.getElementById('pricingType') || document.getElementById('rateType');
-    const priceInput = document.getElementById('pricingPrice') || document.getElementById('ratePrice');
+    if (isSavingPricingRate) return;
+    isSavingPricingRate = true;
 
-    const city = cityInput ? cityInput.value : '';
-    const region = regionInput ? regionInput.value : 'عام للمحافظة';
-    const shippingType = typeInput ? typeInput.value : 'عادي';
-    const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
+    const submitBtn = (event && event.target && event.target.closest('button, input[type="submit"]'))
+        || document.querySelector('#pricingModal button[type="submit"], #rateModal button[type="submit"], [id*="pricing"] button[type="submit"]');
 
-    if (!city || price <= 0) {
-        if (typeof showNotification === 'function') {
-            showNotification("يرجى إدخال المحافظة والسعر بشكل صحيح", "error");
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.dataset.saving = '1';
+    }
+
+    try {
+        const cityInput = document.getElementById('pricingCity') || document.getElementById('rateCity');
+        const regionInput = document.getElementById('pricingRegion') || document.getElementById('rateRegion');
+        const typeInput = document.getElementById('pricingType') || document.getElementById('rateType');
+        const priceInput = document.getElementById('pricingPrice') || document.getElementById('ratePrice');
+
+        const city = cityInput ? cityInput.value.trim() : '';
+        const region = regionInput ? regionInput.value.trim() || 'عام للمحافظة' : 'عام للمحافظة';
+        const shippingType = typeInput ? typeInput.value : 'عادي';
+        const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
+
+        if (!city || price <= 0) {
+            if (typeof showNotification === 'function') {
+                showNotification("يرجى إدخال المحافظة والسعر بشكل صحيح", "error");
+            }
+            return;
         }
-        return;
-    }
 
-    let data = await getData();
+        let data = await getData();
 
-    const newRateItem = {
-        city,
-        region,
-        shippingType,
-        price
-    };
+        const newRateItem = {
+            city,
+            region,
+            shippingType,
+            price
+        };
 
-    if (window.currentPricingTarget === 'courier') {
-        if (!data.courierRates) data.courierRates = [];
-        data.courierRates.push(newRateItem);
-    } else {
-        if (!data.rates) data.rates = [];
-        data.rates.push(newRateItem);
-    }
+        if (window.currentPricingTarget === 'courier') {
+            if (!data.courierRates) data.courierRates = [];
+            data.courierRates.push(newRateItem);
+        } else {
+            if (!data.rates) data.rates = [];
+            data.rates.push(newRateItem);
+        }
 
-    await saveData(data);
+        await saveData(data);
 
-    // إغلاق النافذة وتحديث الجداول فوراً
-    closeMerchantPricingModal();
-    if (typeof renderMerchantPricingTable === 'function') await renderMerchantPricingTable();
-    if (typeof renderCourierPricingTable === 'function') await renderCourierPricingTable();
+        // إغلاق النافذة وتحديث الجداول فوراً
+        closeMerchantPricingModal();
+        if (typeof renderMerchantPricingTable === 'function') await renderMerchantPricingTable();
+        if (typeof renderCourierPricingTable === 'function') await renderCourierPricingTable();
 
-    if (typeof showNotification === 'function') {
-        showNotification("تم حفظ وتحديث التسعير بنجاح 🚀", "success");
+        if (typeof showNotification === 'function') {
+            showNotification("تم حفظ وتحديث التسعير بنجاح 🚀", "success");
+        }
+    } finally {
+        isSavingPricingRate = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.dataset.saving = '0';
+        }
     }
 }
 window.handleSavePricingRate = handleSavePricingRate;
