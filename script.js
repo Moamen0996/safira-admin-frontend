@@ -4871,13 +4871,18 @@ function closeAddExpenseModal() {
 
 async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل الخزينة') {
     if (!id) return;
-    if (typeof appData === 'undefined' || !Array.isArray(appData.incomes)) return;
+    window.appData = window.appData || {};
+    appData.incomes = Array.isArray(appData.incomes) ? appData.incomes : [];
 
-    const targetIndex = appData.incomes.findIndex(i => String(i.id || i._id) === String(id));
+    const targetIndex = appData.incomes.findIndex(
+        i => String(i._id || i.id) === String(id)
+    );
     if (targetIndex === -1) return;
 
-    const removedItem = { ...appData.incomes[targetIndex] };
-    removedItem.type = removedItem.type || 'revenues';
+    const removedItem = {
+        ...appData.incomes[targetIndex],
+        type: appData.incomes[targetIndex].type || 'revenues'
+    };
 
     if (typeof recordSoftDelete === 'function') {
         recordSoftDelete('finance', removedItem, reason);
@@ -4891,6 +4896,10 @@ async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل
 
     if (typeof renderFinancePage === 'function') {
         renderFinancePage();
+    }
+
+    if (typeof renderSoftDeleteData === 'function') {
+        renderSoftDeleteData();
     }
 
     if (typeof showNotification === 'function') {
@@ -4915,13 +4924,18 @@ async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل
 
 async function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
     if (!id) return;
-    if (typeof appData === 'undefined' || !Array.isArray(appData.expenses)) return;
+    window.appData = window.appData || {};
+    appData.expenses = Array.isArray(appData.expenses) ? appData.expenses : [];
 
-    const targetIndex = appData.expenses.findIndex(e => String(e.id || e._id) === String(id));
+    const targetIndex = appData.expenses.findIndex(
+        e => String(e._id || e.id) === String(id)
+    );
     if (targetIndex === -1) return;
 
-    const removedItem = { ...appData.expenses[targetIndex] };
-    removedItem.type = removedItem.type || 'expenses';
+    const removedItem = {
+        ...appData.expenses[targetIndex],
+        type: appData.expenses[targetIndex].type || 'expenses'
+    };
 
     if (typeof recordSoftDelete === 'function') {
         recordSoftDelete('finance', removedItem, reason);
@@ -4935,6 +4949,10 @@ async function deleteExpense(id, reason = 'تم حذف المصروف من سج�
 
     if (typeof renderFinancePage === 'function') {
         renderFinancePage();
+    }
+
+    if (typeof renderSoftDeleteData === 'function') {
+        renderSoftDeleteData();
     }
 
     if (typeof showNotification === 'function') {
