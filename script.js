@@ -5516,3 +5516,106 @@ function showLoadingScreen(isLoading) {
         }
     }
 }
+
+
+
+
+
+
+(() => {
+    if (window.__safiraSingleClickGuardInstalled) return;
+    window.__safiraSingleClickGuardInstalled = true;
+
+    const busyElements = new WeakSet();
+    const lastClickByKey = new Map();
+    const DEFAULT_COOLDOWN_MS = 800; // مهلة منع التكرار السريع (بالملي ثانية)
+
+    function getActionTarget(eventTarget) {
+        if (!eventTarget || typeof eventTarget.closest !== 'function') return null;
+        return eventTarget.closest(
+            'button, [role="button"], a[onclick], [data-single-click], [onclick]'
+        );
+    }
+
+    function getTargetKey(el) {
+        const inlineCmd = el.getAttribute('onclick') || '';
+        const idPart = el.id ? `#${el.id}` : '';
+        const textPart = (el.textContent || '').trim().slice(0, 40);
+        return `${el.tagName}|${idPart}|${inlineCmd}|${textPart}`;
+    }
+
+    function releaseLock(el, delay = DEFAULT_COOLDOWN_MS) {
+        setTimeout(() => {
+            busyElements.delete(el);
+            el.removeAttribute('data-busy');
+            el.style.pointerEvents = '';
+        }, delay);
+    }
+
+    // دالة مساعدة لو حبيت تقفل/تفتح عنصر يدوياً من أي دالة async
+    window.runOnce = async function runOnce(keyOrEl, asyncFn, cooldownMs = DEFAULT_COOLDOWN_MS) {
+        const isElement = keyOrEl && typeof keyOrEl === 'object' && 'nodeType' in keyOrEl;
+        const key = isElement ? getTargetKey(keyOrEl) : String(keyOrEl || 'global_action');
+        const now = Date.now();
+
+        if (isElement && busyElements.has(keyOrEl)) return;
+        const prevTime = lastClickByKey.get(key) || 0;
+        if (now - prevTime < cooldownMs) return;
+
+        lastClickByKey.set(key, now);
+        if (isElement) {
+            busyElements.add(keyOrEl);
+            keyOrEl.setAttribute('data-busy', '1');
+            keyOrEl.style.pointerEvents = 'none';
+        }
+
+        try {
+            return await asyncFn();
+        } finally {
+            if (isElement) {
+                releaseLock(keyOrEl, cooldownMs);
+            }
+        }
+    };
+
+    document.addEventListener('click', (event) => {
+        // السماح بالنقرات البرمجية (event.isTrusted === false) إن وُجدت
+        if (!event.isTrusted) return;
+
+        const target = getActionTarget(event.target);
+        if (!target) return;
+
+        // استثناء اختياري لأزرار البحث أو التبويب العادية لو أردت عبر إضافة data-allow-rapid="true"
+        if (target.dataset && target.dataset.allowRapid === 'true') return;
+
+        if (target.disabled || busyElements.has(target)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof event.stopImmediatePropagation === 'function') {
+                event.stopImmediatePropagation();
+            }
+            return;
+        }
+
+        const key = getTargetKey(target);
+        const customCooldown = Number(target.dataset?.cooldownMs) || DEFAULT_COOLDOWN_MS;
+        const now = Date.now();
+        const lastTime = lastClickByKey.get(key) || 0;
+
+        if (now - lastTime < customCooldown) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof event.stopImmediatePropagation === 'function') {
+                event.stopImmediatePropagation();
+            }
+            return;
+        }
+
+        lastClickByKey.set(key, now);
+        busyElements.add(target);
+        target.setAttribute('data-busy', '1');
+        target.style.pointerEvents = 'none';
+
+        releaseLock(target, customCooldown);
+    }, true); // true = Capture phase ليسبق أي onclick آخر
+})();
