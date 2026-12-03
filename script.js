@@ -1708,6 +1708,8 @@ document.addEventListener("submit", async function (e) {
         alert('تعذر الاتصال بالخادم، تحقق من الشبكة أو إعدادات CORS');
     }
 });
+
+
 // ==========================================
 // استيراد الإكسيل بقراءة دقيقة للمنطقة والأسعار
 // ==========================================
@@ -1770,26 +1772,46 @@ function handleExcelUpload(event) {
                     }
                 }
 
+                const resolvedMerchant = merchantVal || (currentUser ? currentUser.name : 'تاجر عام');
+                const resolvedRegion = regionVal || 'عام للمحافظة';
+
                 // سحب السعر والعمولة أوتوماتيك بناءً على المحافظة والمنطقة معاً
-                const computedRates = getRatesForLocation(cityVal, regionVal);
-                let mShipVal = computedRates.merchantPrice;
-                let courierFeeVal = computedRates.courierPrice;
+                const computedRates = (typeof getRatesForLocation === 'function')
+                    ? getRatesForLocation(cityVal, resolvedRegion)
+                    : { merchantPrice: 100, courierPrice: 35 };
+
+                const mShipVal = Number(computedRates.merchantPrice) || 100;
+                const courierFeeVal = Number(computedRates.courierPrice) || 35;
+
+                // حساب المبلغ النهائي بناءً على نوع التاجر (exclusive يضيف سعر الشحن، inclusive يبقي المبلغ كما هو)
+                const finalAmount = (typeof calculateFinalShipmentAmount === 'function')
+                    ? calculateFinalShipmentAmount({
+                        amount: costVal,
+                        cost: costVal,
+                        merchant: resolvedMerchant,
+                        city: cityVal,
+                        region: resolvedRegion,
+                        address: addressVal,
+                        mShip: mShipVal,
+                        cShip: courierFeeVal
+                    })
+                    : costVal;
 
                 const generatedId = `SAF-${Math.floor(100000 + Math.random() * 900000)}`;
 
                 const newShipment = {
                     id: generatedId,
                     code: generatedId,
-                    merchant: merchantVal || (currentUser ? currentUser.name : 'تاجر عام'),
+                    merchant: resolvedMerchant,
                     recipientName: nameVal || 'عميل بدون اسم',
                     customer: nameVal || 'عميل بدون اسم',
                     phone: phoneVal,
                     city: cityVal,
-                    region: regionVal || 'عام للمحافظة',
+                    region: resolvedRegion,
                     address: addressVal,
-                    amount: costVal,
-                    mShip: mShipVal,         
-                    cShip: courierFeeVal, // تم توحيدها لتطابق العرض في الجدول
+                    amount: finalAmount,
+                    mShip: mShipVal,
+                    cShip: courierFeeVal,
                     status: statusVal,
                     date: dateVal
                 };
@@ -1801,10 +1823,16 @@ function handleExcelUpload(event) {
 
             if (typeof renderOverviewStats === 'function') renderOverviewStats();
             if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+            if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
 
             // حفظ في قاعدة البيانات سحابياً وتحديث الجدول فوراً
             try {
-                await fetch(`${API_BASE_URL}/shipments`, {
+                const apiBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+                    ? String(API_BASE_URL).replace(/\/+$/, '')
+                    : '/api';
+                const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
+
+                await fetch(endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ shipments: importedShipments })
@@ -1814,11 +1842,13 @@ function handleExcelUpload(event) {
             }
 
             try {
-                await saveData(appData);
+                if (typeof saveData === 'function') {
+                    await saveData(appData);
+                }
                 if (typeof renderShipmentsTable === 'function') {
                     await renderShipmentsTable();
                 }
-                
+
                 showNotification(`تم استيراد ${importedShipments.length} شحنة بنجاح وربط الأسعار والمناديب 🚀`, "success");
                 event.target.value = '';
             } catch (err) {
@@ -1835,7 +1865,7 @@ function handleExcelUpload(event) {
 }
 window.handleExcelUpload = handleExcelUpload;
 
-            
+
 function openExcelModal() {
     const modal = document.getElementById('excelModal');
     if (modal) {
@@ -1844,11 +1874,13 @@ function openExcelModal() {
         downloadExcelFile();
     }
 }
+window.openExcelModal = openExcelModal;
 
 function closeExcelModal() {
     const modal = document.getElementById('excelModal');
     if (modal) modal.classList.add('hidden');
 }
+window.closeExcelModal = closeExcelModal;
 
 function downloadExcelFile() {
     if (!appData.shipments || appData.shipments.length === 0) {
@@ -1856,27 +1888,39 @@ function downloadExcelFile() {
         return;
     }
 
-    const exportData = appData.shipments.map(s => ({
-        'رقم الشحنة': s.id,
-        'التاجر': s.merchant,
-        'اسم العميل': s.recipientName || s.customer,
-        'رقم الهاتف': s.phone,
-        'المحافظة': s.city,
-        'العنوان التفصيلي': s.address,
-        'المبلغ': s.amount || s.cost,
-        'سعر الشحن': s.mShip,
-        'الحالة': s.status,
-        'التاريخ': s.date
-    }));
+    const exportData = appData.shipments.map(s => {
+        const computed = (typeof getRatesForLocation === 'function')
+            ? getRatesForLocation(s.city, s.region || s.address)
+            : { merchantPrice: 100 };
+        const mShip = s.mShip ?? computed.merchantPrice;
+        const amount = s.amount ?? s.cost ?? 0;
+
+        return {
+            'رقم الشحنة': s.id || s.code,
+            'التاجر': s.merchant,
+            'اسم العميل': s.recipientName || s.customer,
+            'رقم الهاتف': s.phone,
+            'المحافظة': s.city,
+            'المنطقة': s.region || '',
+            'العنوان التفصيلي': s.address,
+            'المبلغ': amount,
+            'سعر الشحن': mShip,
+            'الحالة': s.status,
+            'التاريخ': s.date
+        };
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "الشحنات");
     XLSX.writeFile(workbook, "Safira_Shipments.xlsx");
-    
+
     showNotification("تم تصدير وتحميل ملف الشحنات بنجاح 📊", "success");
     closeExcelModal();
 }
+window.downloadExcelFile = downloadExcelFile;
+
+
 
 // ==========================================
 // لوحة التوزيع اللوجستي وشحن المناديب (مظبوط)
