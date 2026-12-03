@@ -1210,21 +1210,23 @@ async function loadRatesSmartly() {
         renderShipmentsTable();
     }
 }
-// ==========================================
-// 2. دوال حذف سعر التاجر وعمولة المندوب فوراً من السحابة
-// ==========================================
 async function persistRatesToCloud(nextRates, nextCourierRates) {
+    const safeRates = Array.isArray(nextRates) ? nextRates : [];
+    const safeCourierRates = Array.isArray(nextCourierRates) ? nextCourierRates : [];
+
     window.appData = window.appData || {};
-    window.appData.rates = nextRates;
-    window.appData.courierRates = nextCourierRates;
+    window.appData.rates = safeRates;
+    window.appData.courierRates = safeCourierRates;
+    window._cachedShippingRates = safeRates;
+    window._cachedCourierRates = safeCourierRates;
 
     try {
         const cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
         localStorage.setItem('app_shipping_data', JSON.stringify({
             ...cachedLocal,
             ...window.appData,
-            rates: nextRates,
-            courierRates: nextCourierRates
+            rates: safeRates,
+            courierRates: safeCourierRates
         }));
     } catch (e) {}
 
@@ -1234,7 +1236,12 @@ async function persistRatesToCloud(nextRates, nextCourierRates) {
     const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rates: nextRates, courierRates: nextCourierRates })
+        body: JSON.stringify({
+            rates: safeRates,
+            courierRates: safeCourierRates,
+            allowEmptyRates: safeRates.length === 0,
+            allowEmptyCourierRates: safeCourierRates.length === 0
+        })
     });
 
     if (!res.ok) throw new Error('فشل التحديث في السحابة');
@@ -1360,7 +1367,8 @@ function getRatesForLocation(city, region) {
 
 window.loadRatesSmartly = loadRatesSmartly;
 window.getRatesForLocation = getRatesForLocation;
-
+window.deleteRateByIndex = deleteRateByIndex;
+window.deleteCourierRateByIndex = deleteCourierRateByIndex;
 // ==========================================
 // 4. دوال عرض الجداول (موحّدة وتقرأ من appData مباشرة أو عبر loadRatesSmartly)
 // ==========================================
