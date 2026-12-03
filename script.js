@@ -2735,22 +2735,49 @@ function approveWarehouseReturn(code){
 // ==========================================
 // دالة جدول التوزيع والمخزن (مظبوطة 9 خانات)
 // ==========================================
+function getWarehouseCouriers() {
+    let list = [];
+    if (typeof appData !== 'undefined' && appData) {
+        if (Array.isArray(appData.couriers)) list = list.concat(appData.couriers);
+        if (appData.users && Array.isArray(appData.users.couriers)) list = list.concat(appData.users.couriers);
+        if (Array.isArray(appData.users)) {
+            list = list.concat(appData.users.filter(u => u && (u.role === 'courier' || u.type === 'courier')));
+        }
+    }
+    const seen = new Set();
+    return list.filter(c => {
+        if (!c) return false;
+        const key = String(c.id || c._id || c.username || c.name || '').trim();
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
+function getShipmentMerchantName(s) {
+    if (!s) return '-';
+    if (typeof s.merchant === 'object' && s.merchant) {
+        return s.merchant.name || s.merchant.username || '-';
+    }
+    return s.merchant || s.store || s.merchantName || '-';
+}
+
 function renderWarehouseTables() {
     const upperTableBody = document.getElementById('logisticDistributionTableBody') || document.getElementById('logistic-distribution-table-body');
     if (!upperTableBody) return;
 
-    let shipments = (typeof appData !== 'undefined' && appData.shipments) ? appData.shipments : (window.allShipments || []);
-    
-    // 🚀 الفلتر القاطع: استبعاد أي شحنة مسندة لمندوب أو غير موجودة بالمخزن
+    let shipments = (typeof appData !== 'undefined' && Array.isArray(appData.shipments)) ? appData.shipments : (window.allShipments || []);
+
+    // 🚀 الفلتر القاطع: استبعاد الشحنات المحذوفة أو الخارجة مع المندوب أو المنتهية أو المرتجعة فقط
     shipments = shipments.filter(s => {
+        if (!s || s.isDeleted) return false;
         const st = String(s.status || '').trim();
-        const courier = s.courierAssigned || s.deliveryAgent || s.courier;
-        if (courier || st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل' || st === 'تم التسليم') return false;
+        if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل' || st === 'تم التسليم') return false;
         if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') return false;
         return true;
     });
 
-    let couriersList = (typeof appData !== 'undefined') ? (appData.couriers || (appData.users && appData.users.couriers) || []) : [];
+    const couriersList = getWarehouseCouriers();
 
     if (!shipments || shipments.length === 0) {
         upperTableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد شحنات متاحة في المخزن حالياً</td></tr>`;
@@ -2764,16 +2791,17 @@ function renderWarehouseTables() {
         const waybill = s.waybill || s.code || s.id || s._id || '-';
         const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
         const addedByWho = s.addedBy || 'التاجر / الإدارة';
+        const merchantName = getShipmentMerchantName(s);
         const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
         const notesVal = s.notes || s.note || s.remarks || '-';
         const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? 50;
         const amountVal = s.amount || s.cod || s.cost || s.total || 0;
-        
+
         return `
         <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
             <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${sid}" onchange="updateSelectedWarehouseTotals()"></td>
             <td class="p-3 font-mono font-bold text-slate-800">${waybill}<br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span></td>
-            <td class="p-3 font-bold text-slate-700">${s.merchant || s.store || '-'}</td>
+            <td class="p-3 font-bold text-slate-700">${merchantName}</td>
             <td class="p-3">
                 <div class="font-bold text-slate-800">${s.customer || s.customerName || s.recipientName || '-'}</div>
                 <div class="text-[11px] text-slate-500">📞 ${s.phone || s.customerPhone || '-'} | 📍 ${s.city || 'القاهرة'}</div>
@@ -2794,7 +2822,7 @@ function renderWarehouseTables() {
         </tr>
     `;
     }).join('');
-    
+
     const statTotalCount = document.getElementById('statTotalCount');
     if (statTotalCount) statTotalCount.textContent = shipments.length;
 
@@ -2812,32 +2840,38 @@ window.renderLogisticDistributionTable = renderWarehouseTables;
 // دوال البحث والفلترة الذكية لشحنات المخزن
 // ==========================================
 function filterWarehouseShipments() {
-    const query = document.getElementById('warehouseSearchInput').value.toLowerCase().trim();
-    const shipments = (typeof appData !== 'undefined' && appData.shipments) ? appData.shipments : (window.allShipments || []);
-    
+    const searchEl = document.getElementById('warehouseSearchInput');
+    const query = searchEl ? searchEl.value.toLowerCase().trim() : '';
+    const shipments = (typeof appData !== 'undefined' && Array.isArray(appData.shipments)) ? appData.shipments : (window.allShipments || []);
+
     if (!shipments || shipments.length === 0) return;
 
-    // إذا كانت خانة البحث فارغة، اعرض كل الشحنات فوراً دون تصفية
     if (query === "") {
-        renderWarehouseTables(); // أو استدعاء دالة الرسم الأصلية
+        renderWarehouseTables();
         return;
     }
 
     const filteredShipments = shipments.filter(s => {
-        const id = String(s.id || s._id || '').toLowerCase();
-        const merchant = String(s.merchant || '').toLowerCase();
-        const customer = String(s.customer || s.recipientName || '').toLowerCase();
+        if (!s || s.isDeleted) return false;
+        const st = String(s.status || '').trim();
+        if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل' || st === 'تم التسليم') return false;
+        if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') return false;
+
+        const merchantName = getShipmentMerchantName(s);
+        const id = String(s.id || s._id || s.waybill || '').toLowerCase();
+        const merchant = String(merchantName).toLowerCase();
+        const customer = String(s.customer || s.customerName || s.recipientName || '').toLowerCase();
         const city = String(s.city || '').toLowerCase();
         const phone = String(s.phone || s.customerPhone || '').toLowerCase();
         const address = String(s.address || s.region || '').toLowerCase();
-        const amount = String(s.amount || s.cost || '').toLowerCase();
+        const amount = String(s.amount || s.cod || s.cost || s.total || '').toLowerCase();
 
-        return id.includes(query) || 
-               merchant.includes(query) || 
-               customer.includes(query) || 
-               city.includes(query) || 
-               phone.includes(query) || 
-               address.includes(query) || 
+        return id.includes(query) ||
+               merchant.includes(query) ||
+               customer.includes(query) ||
+               city.includes(query) ||
+               phone.includes(query) ||
+               address.includes(query) ||
                amount.includes(query);
     });
 
@@ -2850,41 +2884,59 @@ function renderFilteredWarehouseTable(shipmentsToRender) {
 
     if (!upperTableBody) return;
 
-    let couriersList = (typeof appData !== 'undefined') ? (appData.couriers || (appData.users && appData.users.couriers) || []) : [];
+    const couriersList = getWarehouseCouriers();
 
     if (shipmentsToRender.length === 0) {
-        upperTableBody.innerHTML = `<tr><td colspan="7" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد نتائج مطابقة للبحث</td></tr>`;
+        upperTableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد نتائج مطابقة للبحث</td></tr>`;
+        const c0 = document.getElementById('statTotalCount'); if (c0) c0.textContent = '0';
+        const a0 = document.getElementById('statTotalAmount'); if (a0) a0.textContent = '0 ج.م';
         return;
     }
 
-    upperTableBody.innerHTML = shipmentsToRender.map((s) => `
+    upperTableBody.innerHTML = shipmentsToRender.map((s) => {
+        const sid = s.id || s._id || s.waybill;
+        const waybill = s.waybill || s.code || s.id || s._id || '-';
+        const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
+        const addedByWho = s.addedBy || 'التاجر / الإدارة';
+        const merchantName = getShipmentMerchantName(s);
+        const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
+        const notesVal = s.notes || s.note || s.remarks || '-';
+        const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? 50;
+        const amountVal = s.amount || s.cod || s.cost || s.total || 0;
+
+        return `
         <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-            <td class="p-3 text-center">
-                <input type="checkbox" class="warehouse-checkbox" value="${s.id || s._id}" onchange="updateSelectedWarehouseTotals()">
+            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${sid}" onchange="updateSelectedWarehouseTotals()"></td>
+            <td class="p-3 font-mono font-bold text-slate-800">${waybill}<br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span></td>
+            <td class="p-3 font-bold text-slate-700">${merchantName}</td>
+            <td class="p-3">
+                <div class="font-bold text-slate-800">${s.customer || s.customerName || s.recipientName || '-'}</div>
+                <div class="text-[11px] text-slate-500">📞 ${s.phone || s.customerPhone || '-'} | 📍 ${s.city || 'القاهرة'}</div>
+                <div class="text-[11px] text-slate-700 font-semibold">${detailedAddr}</div>
             </td>
-            <td class="p-3 font-mono font-bold">${s.id || s._id}</td>
-            <td class="p-3">${s.merchant || '-'}</td>
-            <td class="p-3">${s.customer || s.recipientName || '-'} (${s.city || 'القاهرة'})</td>
-            <td class="p-3 font-bold text-emerald-600">${s.amount || s.cost || 0} ج.م</td>
-            <td class="p-3 text-center">
-                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select" id="courier-assign-${s.id || s._id}">
+            <td class="p-3 font-black text-emerald-600">${amountVal} ج.م</td>
+            <td class="p-3 font-bold text-slate-700">${mShipVal} ج.م</td>
+            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${notesVal}</div></td>
+            <td class="p-3">
+                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${sid}">
                     <option value="">اختر مندوب...</option>
-                    ${couriersList.map(c => `<option value="${c.name || c.username}">${c.name} (${c.phone || ''})</option>`).join('')}
+                    ${couriersList.map(c => `<option value="${c.name || c.username}">${c.name || c.username} (${c.phone || ''})</option>`).join('')}
                 </select>
             </td>
             <td class="p-3 text-center">
-                <button onclick="assignSingleCourier('${s.id || s._id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
+                <button onclick="assignSingleCourier('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
             </td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
 
     const statTotalCount = document.getElementById('statTotalCount');
     if (statTotalCount) statTotalCount.textContent = shipmentsToRender.length;
 
     const statTotalAmount = document.getElementById('statTotalAmount');
     if (statTotalAmount) {
-        const totalAmt = shipmentsToRender.reduce((sum, s) => sum + (Number(s.amount) || Number(s.cost) || 0), 0);
-        statTotalAmount.textContent = totalAmt + ' ج.م';
+        const totalAmt = shipmentsToRender.reduce((sum, s) => sum + (Number(s.amount || s.cod || s.cost || s.total) || 0), 0);
+        statTotalAmount.textContent = totalAmt.toLocaleString() + ' ج.م';
     }
 }
 window.filterWarehouseShipments = filterWarehouseShipments;
@@ -2895,14 +2947,10 @@ function populateBulkCourierDropdown() {
     const bulkSelect = document.getElementById('bulkCourierSelect');
     if (!bulkSelect) return;
 
-    let couriersList = [];
-    if (typeof appData !== 'undefined') {
-        couriersList = appData.couriers || (appData.users && appData.users.couriers) || [];
-    }
+    const couriersList = getWarehouseCouriers();
 
-    // الاحتفاظ بالعنصر الافتراضي الأول وإضافة المناديب بعدها
-   bulkSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` + 
-    couriersList.map(c => `<option value="${c.name || c.username}">${c.name} (${c.region || c.area || 'عام'} - ${c.city || 'القاهرة'}) [${c.phone || ''}]</option>`).join('');
+    bulkSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
+        couriersList.map(c => `<option value="${c.name || c.username}">${c.name || c.username} (${c.region || c.area || 'عام'} - ${c.city || 'القاهرة'}) [${c.phone || ''}]</option>`).join('');
 }
 
 // استدعاء الدالة تلقائياً عند تحديث جداول المخزن
@@ -2911,6 +2959,8 @@ window.renderWarehouseTables = function() {
     if (typeof originalRenderWarehouseTables === 'function') originalRenderWarehouseTables();
     populateBulkCourierDropdown();
 };
+
+
 // ==========================================
 // دالة حساب المجاميع عند اختيار الشحنات في جدول التوزيع
 // ==========================================
@@ -2921,24 +2971,20 @@ function updateSelectedWarehouseTotals() {
         let totalAmount = 0;
 
         checkboxes.forEach(cb => {
-            // يمكن استخراج المبلغ من الصف المرتبط إذا لزم الأمر
             const row = cb.closest('tr');
             if (row) {
                 const amountCell = row.querySelector('.text-emerald-600');
                 if (amountCell) {
-                    const val = parseFloat(amountCell.textContent) || 0;
+                    const val = parseFloat(amountCell.textContent.replace(/[^0-9.]/g, '')) || 0;
                     totalAmount += val;
                 }
             }
         });
 
-        // تحديث العناصر في الواجهة إن وجدت
         const countEl = document.getElementById('selectedShipmentsCount');
         const amountEl = document.getElementById('selectedShipmentsAmount');
         if (countEl) countEl.textContent = totalCount;
-        if (amountEl) amountEl.textContent = totalAmount + ' ج.م';
-        
-        console.log(`تم تحديث مجاميع التوزيع: ${totalCount} شحنة بقيمة ${totalAmount} ج.م`);
+        if (amountEl) amountEl.textContent = totalAmount.toLocaleString() + ' ج.م';
     } catch (e) {
         console.error("Error in updateSelectedWarehouseTotals:", e);
     }
@@ -2953,19 +2999,20 @@ const POLLING_DELAY = 10000; // تحديث كل 10 ثوانٍ
 // 1. دالة تهيئة الخريطة (تُستدعى عند فتح تبويب الخريطة لأول مرة)
 function initLiveCouriersTrackingMap() {
     const mapContainer = document.getElementById('liveCouriersMap');
-    if (!mapContainer) return;
+    if (!mapContainer || typeof L === 'undefined') return;
 
-    // تهيئة خريطة Leaflet إذا لم تكن مهيأة مسبقاً
     if (!window.liveMapInstance) {
-        window.liveMapInstance = L.map('liveCouriersMap').setView([30.0444, 31.2357], 11); // مركز القاهرة افتراضياً
+        window.liveMapInstance = L.map('liveCouriersMap').setView([30.0444, 31.2357], 11);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; Safira Logistics'
         }).addTo(window.liveMapInstance);
     }
 
-    // بدء عملية التحديث الذكي فور فتح الخريطة
-    startSmartPolling();
+    if (typeof startSmartPolling === 'function') {
+        startSmartPolling();
+    }
 }
+window.initLiveCouriersTrackingMap = initLiveCouriersTrackingMap;
 
 // 2. دالة تحديث ماركرز المناديب على الخريطة دون إعادة رسمها (تمنع الوميض)
 function updateCouriersMapMarkers(couriersLocations) {
