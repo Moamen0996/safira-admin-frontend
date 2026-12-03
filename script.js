@@ -973,110 +973,127 @@ function resetGovernorateFilter() {
 
 
 
-// 1. دالة التحميل والعرض الشاملة (مصححة لتعرض المحافظة والمنطقة والنوع والسعر بدقة)
+// ==========================================
+// 1. دالة التحميل والعرض الشاملة (مؤمنة محلياً وسحابياً)
+// ==========================================
 async function loadRatesSmartly() {
+    window.appData = window.appData || {};
+
+    // قراءة النسخة المحلية الاحتياطية أولاً
+    let cachedLocal = {};
     try {
-        const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-        const response = await fetch(`${apiBase}/rates`);
+        cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+    } catch (e) {
+        cachedLocal = {};
+    }
+
+    const fallbackRates = Array.isArray(window.appData.rates) && window.appData.rates.length
+        ? window.appData.rates
+        : (Array.isArray(cachedLocal.rates) ? cachedLocal.rates : []);
+
+    const fallbackCourierRates = Array.isArray(window.appData.courierRates) && window.appData.courierRates.length
+        ? window.appData.courierRates
+        : (Array.isArray(cachedLocal.courierRates) ? cachedLocal.courierRates : []);
+
+    try {
+        const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/rates` : `${apiBase}/api/rates`;
+        const response = await fetch(endpoint, { cache: 'no-store' });
+
         if (!response.ok) throw new Error('Failed to fetch rates');
-        
+
         const data = await response.json();
-        
-        window.appData = window.appData || {};
-        window.appData.rates = data.rates || [];
-        window.appData.courierRates = data.courierRates || [];
+        const serverRates = Array.isArray(data?.rates) ? data.rates : (Array.isArray(data?.data?.rates) ? data.data.rates : null);
+        const serverCourierRates = Array.isArray(data?.courierRates) ? data.courierRates : (Array.isArray(data?.data?.courierRates) ? data.data.courierRates : null);
 
-        // تعبئة جدول أسعار التجار
-        const merchantTableBody = document.getElementById('merchantPricingTableBody');
-        if (merchantTableBody) {
-            if (window.appData.rates.length === 0) {
-                merchantTableBody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-gray-400">لا توجد أسعار مسجلة حالياً</td></tr>`;
-            } else {
-                merchantTableBody.innerHTML = window.appData.rates.map((item, index) => `
-                    <tr class="border-b">
-                        <td class="p-3">${item.governorate || item.city || '-'}</td>
-                        <td class="p-3">${item.region || item.area || '-'}</td>
-                        <td class="p-3">${item.type || item.shippingType || 'عادي'}</td>
-                        <td class="p-3 font-bold text-purple-600">${item.price || item.rate || 0} ج.م</td>
-                        <td class="p-3"><button onclick="deleteRateByIndex(${index})" class="text-red-500 hover:text-red-700 font-bold">حذف</button></td>
-                    </tr>
-                `).join('');
-            }
-        }
+        // لا نستبدل البيانات بـ [] لو السيرفر رجّع فاضي ولدينا بيانات محفوظة
+        window.appData.rates = (serverRates && serverRates.length > 0) ? serverRates : fallbackRates;
+        window.appData.courierRates = (serverCourierRates && serverCourierRates.length > 0) ? serverCourierRates : fallbackCourierRates;
 
-        // تعبئة جدول عمولات المناديب
-        const courierTableBody = document.getElementById('courierPricingTableBody');
-        if (courierTableBody) {
-            if (window.appData.courierRates.length === 0) {
-                courierTableBody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-gray-400">لا توجد عمولات مسجلة حالياً</td></tr>`;
-            } else {
-                courierTableBody.innerHTML = window.appData.courierRates.map((item, index) => `
-                    <tr class="border-b">
-                        <td class="p-3">${item.governorate || item.city || '-'}</td>
-                        <td class="p-3">${item.region || item.area || '-'}</td>
-                        <td class="p-3">${item.type || item.shippingType || 'عادي'}</td>
-                        <td class="p-3 font-bold text-green-600">${item.price || item.rate || 0} ج.م</td>
-                        <td class="p-3"><button onclick="deleteCourierRateByIndex(${index})" class="text-red-500 hover:text-red-700 font-bold">حذف</button></td>
-                    </tr>
-                `).join('');
-            }
-        }
+        // حفظ النسخة المحدثة في localStorage
+        try {
+            localStorage.setItem('app_shipping_data', JSON.stringify({
+                ...cachedLocal,
+                ...window.appData,
+                rates: window.appData.rates,
+                courierRates: window.appData.courierRates
+            }));
+        } catch (lsErr) {}
+
+        renderMerchantPricingTable(window.appData.rates);
+        renderCourierPricingTable(window.appData.courierRates);
 
         console.log("تم تحميل وعرض الأسعار والعمولات بنجاح سحابياً");
     } catch (error) {
         console.error("Error loading rates smartly:", error);
+        window.appData.rates = fallbackRates;
+        window.appData.courierRates = fallbackCourierRates;
+        renderMerchantPricingTable(window.appData.rates);
+        renderCourierPricingTable(window.appData.courierRates);
     }
 }
+window.loadRatesSmartly = loadRatesSmartly;
 
-// 2. دالة حذف سعر التاجر ومخاطبة الـ Backend فوراً عبر الـ Index
+// ==========================================
+// 2. دوال حذف سعر التاجر وعمولة المندوب فوراً من السحابة
+// ==========================================
+async function persistRatesToCloud(nextRates, nextCourierRates) {
+    window.appData = window.appData || {};
+    window.appData.rates = nextRates;
+    window.appData.courierRates = nextCourierRates;
+
+    try {
+        const cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+        localStorage.setItem('app_shipping_data', JSON.stringify({
+            ...cachedLocal,
+            ...window.appData,
+            rates: nextRates,
+            courierRates: nextCourierRates
+        }));
+    } catch (e) {}
+
+    const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
+    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/rates` : `${apiBase}/api/rates`;
+
+    const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rates: nextRates, courierRates: nextCourierRates })
+    });
+
+    if (!res.ok) throw new Error('فشل التحديث في السحابة');
+    await loadRatesSmartly();
+}
+
 window.deleteRateByIndex = async function(index) {
     if (!confirm('هل أنت متأكد من حذف هذا السعر نهائياً من السحابة؟')) return;
     try {
         const dataSource = window.appData || { rates: [], courierRates: [] };
-        dataSource.rates.splice(index, 1); // حذف العنصر من المصفوفة محلياً
-        
-        const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-        const res = await fetch(`${apiBase}/rates`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rates: dataSource.rates, courierRates: dataSource.courierRates })
-        });
-        
-        if (res.ok) {
-            await loadRatesSmartly(); // إعادة تحديث ورسم الجداول فوراً
-        } else {
-            alert('فشل التحديث في السحابة');
-        }
+        const nextRates = [...(dataSource.rates || [])];
+        nextRates.splice(index, 1);
+        await persistRatesToCloud(nextRates, dataSource.courierRates || []);
     } catch (e) {
         console.error("Delete rate error:", e);
+        alert('فشل التحديث في السحابة');
     }
 };
 
-// 3. دالة حذف عمولة المندوب ومخاطبة الـ Backend فوراً عبر الـ Index
 window.deleteCourierRateByIndex = async function(index) {
     if (!confirm('هل أنت متأكد من حذف هذه العمولة نهائياً من السحابة؟')) return;
     try {
         const dataSource = window.appData || { rates: [], courierRates: [] };
-        dataSource.courierRates.splice(index, 1); // حذف العنصر من المصفوفة محلياً
-        
-        const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-        const res = await fetch(`${apiBase}/rates`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rates: dataSource.rates, courierRates: dataSource.courierRates })
-        });
-        
-        if (res.ok) {
-            await loadRatesSmartly(); // إعادة تحديث ورسم الجداول فوراً
-        } else {
-            alert('فشل التحديث في السحابة');
-        }
+        const nextCourierRates = [...(dataSource.courierRates || [])];
+        nextCourierRates.splice(index, 1);
+        await persistRatesToCloud(dataSource.rates || [], nextCourierRates);
     } catch (e) {
         console.error("Delete courier rate error:", e);
+        alert('فشل التحديث في السحابة');
     }
 };
 
-// 3. دالة البحث الذكي عن الأسعار (لتجنب خطأ ReferenceError وتوفير الأسعار للجداول الأخرى)
+// ==========================================
+// 3. دالة البحث الذكي عن الأسعار
+// ==========================================
 function getRatesForLocation(city, region) {
     let merchantPrice = 100;
     let courierPrice = 35;
@@ -1095,20 +1112,17 @@ function getRatesForLocation(city, region) {
             return rr === '' || rr.includes('عام') || rr.includes('كل') || rr === 'عام للمحافظة';
         };
 
-        // بحث سعر التاجر
-        let mMatch = rates.find(r => String(r.city || '').trim().toLowerCase() === cTrim && String(r.region || '').trim().toLowerCase() === rTrim && rTrim !== '');
+        let mMatch = rates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && String(r.region || r.area || '').trim().toLowerCase() === rTrim && rTrim !== '');
         if (!mMatch) {
-            mMatch = rates.find(r => String(r.city || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region));
+            mMatch = rates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region || r.area));
         }
-        if (mMatch) merchantPrice = parseFloat(mMatch.price || 0) || 100;
+        if (mMatch) merchantPrice = parseFloat(mMatch.price || mMatch.rate || 0) || 100;
 
-        // بحث عمولة المندوب
-        let cMatch = courierRates.find(r => String(r.city || '').trim().toLowerCase() === cTrim && String(r.region || '').trim().toLowerCase() === rTrim && rTrim !== '');
+        let cMatch = courierRates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && String(r.region || r.area || '').trim().toLowerCase() === rTrim && rTrim !== '');
         if (!cMatch) {
-            cMatch = courierRates.find(r => String(r.city || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region));
+            cMatch = courierRates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region || r.area));
         }
-        if (cMatch) courierPrice = parseFloat(cMatch.price || 0) || 35;
-
+        if (cMatch) courierPrice = parseFloat(cMatch.price || cMatch.rate || 0) || 35;
     } catch (err) {
         console.error("خطأ في جلب السعر للموقع:", err);
     }
@@ -1117,81 +1131,80 @@ function getRatesForLocation(city, region) {
 }
 window.getRatesForLocation = getRatesForLocation;
 
-
 // ==========================================
-// دوال عرض الجداول (محدثة لقراءة البيانات بمرونة من MongoDB)
+// 4. دوال عرض الجداول (موحّدة وتقرأ من appData مباشرة أو عبر loadRatesSmartly)
 // ==========================================
-
-async function renderMerchantPricingTable() {
+async function renderMerchantPricingTable(preloadedRates) {
     const tbody = document.getElementById('merchantPricingTableBody');
     if (!tbody) return;
-    tbody.innerHTML = '';
 
-    const data = await getData();
-    // دعم كافة الاحتمالات لأسماء المصفوفات في قاعدة البيانات
-    const rates = data.rates || data.pricingRates || [];
+    let rates = Array.isArray(preloadedRates) ? preloadedRates : (window.appData?.rates || null);
+    if (!Array.isArray(rates)) {
+        const data = (typeof getData === 'function') ? await getData() : {};
+        rates = data?.rates || data?.pricingRates || [];
+    }
 
-    if (rates.length === 0) {
+    if (!rates.length) {
         tbody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-slate-400">لا توجد أسعار مسجلة حالياً</td></tr>`;
         return;
     }
 
-    rates.forEach((item, index) => {
-        // قراءة الحقول بأكثر من احتمال لضمان ظهور البيانات حتى لو اختلف مسمى الحرف
+    tbody.innerHTML = rates.map((item, index) => {
         const cityName = item.city || item.City || item.governorate || '—';
-        const regionName = item.region || item.Region || 'عام للمحافظة';
+        const regionName = item.region || item.Region || item.area || 'عام للمحافظة';
         const shippingTypeName = item.shippingType || item.ShippingType || item.type || 'عادي';
-        const itemPrice = item.price || item.Price || item.rate || 0;
+        const itemPrice = item.price ?? item.Price ?? item.rate ?? 0;
 
-        tbody.innerHTML += `
+        return `
             <tr class="border-b hover:bg-slate-50 transition">
                 <td class="p-3 font-medium text-slate-800">${cityName}</td>
                 <td class="p-3 text-slate-600">${regionName}</td>
                 <td class="p-3 text-slate-600">${shippingTypeName}</td>
                 <td class="p-3 font-semibold text-indigo-600">${itemPrice} ج.م</td>
                 <td class="p-3 text-center">
-                    <button type="button" onclick="deleteMerchantRate(${index})" class="text-red-500 hover:text-red-700 p-1"><i class="fa-solid fa-trash"></i></button>
+                    <button type="button" onclick="deleteRateByIndex(${index})" class="text-red-500 hover:text-red-700 p-1"><i class="fa-solid fa-trash"></i></button>
                 </td>
             </tr>
         `;
-    });
+    }).join('');
 }
 window.renderMerchantPricingTable = renderMerchantPricingTable;
 
-async function renderCourierPricingTable() {
+async function renderCourierPricingTable(preloadedCourierRates) {
     const tbody = document.getElementById('courierPricingTableBody');
     if (!tbody) return;
-    tbody.innerHTML = '';
 
-    const data = await getData();
-    const courierRates = data.courierRates || data.couriersRates || [];
+    let courierRates = Array.isArray(preloadedCourierRates) ? preloadedCourierRates : (window.appData?.courierRates || null);
+    if (!Array.isArray(courierRates)) {
+        const data = (typeof getData === 'function') ? await getData() : {};
+        courierRates = data?.courierRates || data?.couriersRates || [];
+    }
 
-    if (courierRates.length === 0) {
+    if (!courierRates.length) {
         tbody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-slate-400">لا توجد عمولات مسجلة حالياً</td></tr>`;
         return;
     }
 
-    courierRates.forEach((item, index) => {
+    tbody.innerHTML = courierRates.map((item, index) => {
         const cityName = item.city || item.City || item.governorate || '—';
-        const regionName = item.region || item.Region || 'عام للمحافظة';
+        const regionName = item.region || item.Region || item.area || 'عام للمحافظة';
         const shippingTypeName = item.shippingType || item.ShippingType || item.type || 'عادي';
-        const itemPrice = item.price || item.Price || item.rate || 0;
+        const itemPrice = item.price ?? item.Price ?? item.rate ?? 0;
 
-        tbody.innerHTML += `
+        return `
             <tr class="border-b hover:bg-slate-50 transition">
                 <td class="p-3 font-medium text-slate-800">${cityName}</td>
                 <td class="p-3 text-slate-600">${regionName}</td>
                 <td class="p-3 text-slate-600">${shippingTypeName}</td>
                 <td class="p-3 font-semibold text-emerald-600">${itemPrice} ج.م</td>
                 <td class="p-3 text-center">
-                    <button type="button" onclick="deleteCourierRate(${index})" class="text-red-500 hover:text-red-700 p-1"><i class="fa-solid fa-trash"></i></button>
+                    <button type="button" onclick="deleteCourierRateByIndex(${index})" class="text-red-500 hover:text-red-700 p-1"><i class="fa-solid fa-trash"></i></button>
                 </td>
             </tr>
         `;
-    });
+    }).join('');
 }
 window.renderCourierPricingTable = renderCourierPricingTable;
-
 // ==========================================
 // 5. دوال الفتح والإغلاق الخاصة بالتجار والمناديب
 // ==========================================
