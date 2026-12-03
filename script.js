@@ -1235,7 +1235,7 @@ function closeMerchantPricingModal() {
 window.closeMerchantPricingModal = closeMerchantPricingModal;
 
 // ==========================================
-// 6. دالة الحفظ السحابي المباشر (محصنة ضد تكرار الأوامر تماماً)
+// 6. دالة الحفظ السحابي المباشر (محصنة ضد الفقد والتكرار)
 // ==========================================
 async function handleSavePricingRate(event) {
     if (event) {
@@ -1243,85 +1243,143 @@ async function handleSavePricingRate(event) {
         event.stopPropagation();
     }
 
-    if (isCloudSyncInProgress) return; // قفل صارم لمنع تكرار التنفيذ
-    isCloudSyncInProgress = true;
+    if (typeof isCloudSyncInProgress !== 'undefined' && isCloudSyncInProgress) return;
+    if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = true;
 
     const submitBtn = event?.submitter || document.querySelector('#addMerchantPricingModal button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
 
-    // إغلاق النافذة فوراً
-    const modal = document.getElementById('addMerchantPricingModal');
-    if (modal) modal.classList.add('hidden');
-
     const cityVal = document.getElementById('rateCity')?.value.trim();
     const regionVal = document.getElementById('rateRegion')?.value.trim() || 'عام للمحافظة';
     const shippingTypeVal = document.getElementById('rateShippingType')?.value.trim() || 'عادي';
-    const priceVal = document.getElementById('ratePrice')?.value.trim();
+    const rawPrice = document.getElementById('ratePrice')?.value.trim();
+    const priceNum = Number(rawPrice);
 
-    const form = document.querySelector('#addMerchantPricingModal form');
-    if (form) form.reset();
-
-    if (!cityVal || !priceVal) {
+    if (!cityVal || rawPrice === '' || Number.isNaN(priceNum)) {
         alert("يرجى إدخال المحافظة والسعر بشكل صحيح.");
         if (submitBtn) submitBtn.disabled = false;
-        isCloudSyncInProgress = false;
+        if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = false;
         return;
     }
 
-    try {
-        // سحب أحدث نسخة مباشرة من سحابة MongoDB قبل التعديل
-        const getRes = await fetch('/api/rates');
-        const cloudData = getRes.ok ? await getRes.json() : { rates: [], courierRates: [] };
-        
-        let rates = cloudData.rates || [];
-        let courierRates = cloudData.courierRates || [];
+    // إغلاق النافذة وتصفير الفورم بعد التحقق من صحة البيانات
+    const modal = document.getElementById('addMerchantPricingModal');
+    if (modal) modal.classList.add('hidden');
+    const form = document.querySelector('#addMerchantPricingModal form');
+    if (form) form.reset();
 
-        let targetArray = window.currentPricingTarget === 'courier' ? courierRates : rates;
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? String(API_BASE_URL).replace(/\/+$/, '')
+        : '';
+    const ratesEndpoint = rawBase ? `${rawBase}/rates` : '/api/rates';
+
+    try {
+        if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
+        if (typeof appData === 'undefined' || !appData) {
+            window.appData = {};
+        }
+
+        // قراءة النسخة المحلية الحالية كـ fallback آمن
+        let localSnapshot = {};
+        try {
+            localSnapshot = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+        } catch (e) {
+            localSnapshot = {};
+        }
+
+        let rates = Array.isArray(appData.rates) && appData.rates.length
+            ? [...appData.rates]
+            : (Array.isArray(localSnapshot.rates) ? [...localSnapshot.rates] : []);
+
+        let courierRates = Array.isArray(appData.courierRates) && appData.courierRates.length
+            ? [...appData.courierRates]
+            : (Array.isArray(localSnapshot.courierRates) ? [...localSnapshot.courierRates] : []);
+
+        // محاولة سحب أحدث نسخة من السيرفر دون تصفير المحلي لو فشل الطلب
+        try {
+            const getRes = await fetch(ratesEndpoint, { cache: 'no-store' });
+            if (getRes && getRes.ok) {
+                const cloudData = await getRes.json().catch(() => ({}));
+                const serverRates = Array.isArray(cloudData.rates)
+                    ? cloudData.rates
+                    : (Array.isArray(cloudData.data?.rates) ? cloudData.data.rates : null);
+                const serverCourierRates = Array.isArray(cloudData.courierRates)
+                    ? cloudData.courierRates
+                    : (Array.isArray(cloudData.data?.courierRates) ? cloudData.data.courierRates : null);
+
+                if (serverRates && serverRates.length > 0) rates = [...serverRates];
+                if (serverCourierRates && serverCourierRates.length > 0) courierRates = [...serverCourierRates];
+            }
+        } catch (getErr) {
+            console.warn("تعذر جلب الأسعار من السيرفر قبل الحفظ، سيتم الاعتماد على النسخة الحالية:", getErr);
+        }
+
+        const targetArray = window.currentPricingTarget === 'courier' ? courierRates : rates;
 
         const newItem = {
             city: cityVal,
             region: regionVal,
             shippingType: shippingTypeVal,
-            price: priceVal
+            price: priceNum,
+            updatedAt: new Date().toISOString()
         };
 
-        // فحص ذكي لمنع تكرار الصف وتحديثه إن وُجد في السحابة
         const existingIndex = targetArray.findIndex(
-            r => String(r.city || '').toLowerCase() === cityVal.toLowerCase() &&
-                 String(r.region || '').toLowerCase() === regionVal.toLowerCase() &&
-                 String(r.shippingType || '').toLowerCase() === shippingTypeVal.toLowerCase()
+            r => String(r.city || '').trim().toLowerCase() === cityVal.toLowerCase() &&
+                 String(r.region || '').trim().toLowerCase() === regionVal.toLowerCase() &&
+                 String(r.shippingType || '').trim().toLowerCase() === shippingTypeVal.toLowerCase()
         );
 
         if (existingIndex >= 0) {
-            targetArray[existingIndex] = newItem;
+            targetArray[existingIndex] = { ...targetArray[existingIndex], ...newItem };
         } else {
             targetArray.push(newItem);
         }
 
-        // إرسال البيانات المحدثة للسحابة مرة واحدة مباشرة
-        const postRes = await fetch('/api/rates', {
+        // تحديث appData والتخزين المحلي فوراً لضمان عدم ضياع السعر
+        appData.rates = rates;
+        appData.courierRates = courierRates;
+        try {
+            const mergedStorage = { ...localSnapshot, ...appData, rates, courierRates };
+            localStorage.setItem('app_shipping_data', JSON.stringify(mergedStorage));
+        } catch (lsErr) {
+            console.warn("تعذر الحفظ في localStorage:", lsErr);
+        }
+
+        // إرسال البيانات المحدثة للسحابة
+        const postRes = await fetch(ratesEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ rates, courierRates })
         });
 
-        if (postRes.ok) {
-            // إعادة تحميل البيانات سحابياً لتحديث الجداول بأحدث بيانات من القاعدة
-            await loadRatesSmartly();
+        if (postRes && postRes.ok) {
+            if (typeof loadRatesSmartly === 'function') {
+                await loadRatesSmartly();
+            }
+            if (typeof showNotification === 'function') {
+                showNotification("تم حفظ السعر ومزامنته سحابياً بنجاح", "success");
+            }
             console.log("✅ تم الحفظ السحابي المباشر والتحديث بنجاح تام");
+        } else {
+            console.warn("⚠️ تم الحفظ محلياً لكن استجابة السيرفر لم تكن ناجحة:", postRes?.status);
+            if (typeof showNotification === 'function') {
+                showNotification("تم الحفظ محلياً، يرجى مراجعة اتصال السيرفر", "warning");
+            }
         }
-
     } catch (err) {
         console.error("خطأ أثناء الحفظ السحابي:", err);
+        if (typeof showNotification === 'function') {
+            showNotification("حدث خطأ أثناء الحفظ السحابي", "error");
+        }
     } finally {
         setTimeout(() => {
-            isCloudSyncInProgress = false;
+            if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = false;
             if (submitBtn) submitBtn.disabled = false;
         }, 500);
     }
 }
 window.handleSavePricingRate = handleSavePricingRate;
-
 // ==========================================
 // 7. دوال الحذف السحابي المباشر
 // ==========================================
