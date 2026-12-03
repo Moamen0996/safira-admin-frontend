@@ -575,7 +575,11 @@ function renderShipmentsTable() {
         
         // حساب السعر ديناميكياً ودقيقاً لكل منطقة ومحافظة
         const computedRates = getRatesForLocation(s.city, s.region || s.address);
-        let mShip = (s.mShip !== undefined && s.mShip !== 0) ? s.mShip : computedRates.merchantPrice;
+     const isFinalizedShipment = String(s.status || '').trim() === 'تم التسليم' || Boolean(s.settled || s.isSettled);
+let mShip = isFinalizedShipment
+    ? (s.mShip ?? computedRates.merchantPrice)
+    : computedRates.merchantPrice;
+        
         // cShip موجود في الداتا بس مش هيظهر في الجدول حسب طلبك
         let amountVal = s.amount || s.cod || s.cost || s.total || 0;
         let detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '';
@@ -875,7 +879,67 @@ window.saveShipmentStatusWithReason = async function(shipmentId, modalId) {
     showNotification('تم تحديث الحالة + السبب بنجاح', 'success');
 };
 
+// ==========================================
+// دالة تصحيح أسعار الشحنات النشطة تلقائياً بعد تحديث جدول الأسعار
+// ==========================================
+function recalculateActiveShipmentsRates() {
+    if (typeof window.appData === 'undefined' || !Array.isArray(window.appData.shipments)) return;
 
+    let updatedCount = 0;
+
+    window.appData.shipments = window.appData.shipments.map(s => {
+        if (!s || s.isDeleted) return s;
+
+        const st = String(s.status || '').trim();
+        // لا نعدّل أسعار شحنة تم تسليمها أو تمت تسويتها مالياً لحماية الحسابات القديمة
+        const isFinalized =
+            st === 'تم التسليم' ||
+            st === 'delivered' ||
+            s.settled === true ||
+            s.isSettled === true ||
+            s.merchantSettled === true ||
+            s.courierSettled === true;
+
+        if (isFinalized) return s;
+
+        const computed = getRatesForLocation(s.city, s.region || s.address);
+        const nextMShip = Number(computed.merchantPrice) || 100;
+        const nextCShip = Number(computed.courierPrice) || 35;
+
+        if (Number(s.mShip) !== nextMShip || Number(s.cShip) !== nextCShip) {
+            updatedCount++;
+            return {
+                ...s,
+                mShip: nextMShip,
+                shippingFee: nextMShip,
+                cShip: nextCShip,
+                courierCommission: nextCShip
+            };
+        }
+
+        return s;
+    });
+
+    if (updatedCount > 0) {
+        try {
+            const cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+            localStorage.setItem('app_shipping_data', JSON.stringify({
+                ...cachedLocal,
+                ...window.appData,
+                shipments: window.appData.shipments
+            }));
+        } catch (e) {}
+
+        if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+        if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
+        if (typeof saveData === 'function') {
+            try { saveData(); } catch (e) {}
+        }
+    }
+
+    console.log(`🔄 تم تحديث أسعار ${updatedCount} شحنة نشطة تلقائياً من جدول الأسعار`);
+}
+window.recalculateActiveShipmentsRates = recalculateActiveShipmentsRates;
 
 function genericTableFilter(searchInputId, dateFromId, dateToId, data, fields, renderCallback) {
   const query = (document.getElementById(searchInputId)?.value || '').toLowerCase().trim();
