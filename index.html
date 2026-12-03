@@ -1078,7 +1078,130 @@
                     </button>
                 </form>
             </div>
+<!-- إدارة المستخدمين والصلاحيات -->
+<div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+    <div class="border-b pb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <div class="font-black text-slate-800 text-lg flex items-center gap-2">
+                <i class="fa-solid fa-user-shield text-emerald-600"></i> إدارة المستخدمين والصلاحيات
+            </div>
+            <p class="text-xs text-slate-500">إضافة الموظفين، تحديد التبويبات المسموحة، وتفعيل الصلاحيات الدقيقة لكل حساب</p>
+        </div>
+        <button type="button" onclick="resetStaffUserForm()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-4 py-2 rounded-xl transition">
+            <i class="fa-solid fa-rotate-left ml-1"></i> تفريغ النموذج
+        </button>
+    </div>
 
+    <!-- نموذج إضافة / تعديل مستخدم -->
+    <form id="staffUserForm" onsubmit="saveStaffUser(event)" class="space-y-5 text-xs bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80">
+        <input type="hidden" id="staffEditingUsername" value="">
+
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">الاسم الكامل</label>
+                <input type="text" id="staffFullName" required placeholder="مثال: أحمد محمود" class="w-full bg-white border rounded-xl px-3 py-2.5 outline-none focus:border-emerald-500">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">اسم المستخدم (للدخول)</label>
+                <input type="text" id="staffUsername" required placeholder="مثال: ahmed_acc" dir="ltr" class="w-full bg-white border rounded-xl px-3 py-2.5 outline-none font-mono focus:border-emerald-500">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">كلمة المرور</label>
+                <input type="password" id="staffPassword" required placeholder="••••••••" class="w-full bg-white border rounded-xl px-3 py-2.5 outline-none font-mono focus:border-emerald-500">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">الدور / القالب السريع</label>
+                <select id="staffRolePreset" onchange="applyRolePreset(this.value)" class="w-full bg-white border rounded-xl px-3 py-2.5 outline-none font-bold text-slate-700 focus:border-emerald-500">
+                    <option value="custom">مخصص (تحديد يدوي)</option>
+                    <option value="manager">مدير تشغيل</option>
+                    <option value="accountant">محاسب مالي</option>
+                    <option value="warehouse">مسئول مخزن</option>
+                    <option value="customer_service">خدمة عملاء</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- صلاحيات التبويبات -->
+        <div class="space-y-2">
+            <div class="font-black text-slate-700">التبويبات المسموح بالوصول إليها:</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5" id="staffTabsCheckboxes">
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="overview" class="rounded text-emerald-600"> نظرة عامة
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="shipments" class="rounded text-emerald-600"> إدارة الشحنات
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="warehouse" class="rounded text-emerald-600"> المخزن والمرتجعات
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="customers" class="rounded text-emerald-600"> خدمة العملاء والشات
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="merchants" class="rounded text-emerald-600"> إدارة التجار
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="couriers" class="rounded text-emerald-600"> المناديب الميدانيون
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="finance" class="rounded text-emerald-600"> الخزينة والمصروفات
+                </label>
+                <label class="flex items-center gap-2 bg-white border rounded-xl px-3 py-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" name="staffTab" value="settings" class="rounded text-emerald-600"> إعدادات النظام
+                </label>
+            </div>
+        </div>
+
+        <!-- الصلاحيات الدقيقة -->
+        <div class="space-y-2">
+            <div class="font-black text-slate-700">الصلاحيات الدقيقة والعمليات الحساسة:</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                <label class="flex items-center gap-2 bg-rose-50/70 border border-rose-200 rounded-xl px-3 py-2.5 cursor-pointer font-bold text-rose-800">
+                    <input type="checkbox" id="permDelete" class="rounded text-rose-600"> صلاحية الحذف
+                </label>
+                <label class="flex items-center gap-2 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2.5 cursor-pointer font-bold text-emerald-800">
+                    <input type="checkbox" id="permSettle" class="rounded text-emerald-600"> صلاحية التسويات
+                </label>
+                <label class="flex items-center gap-2 bg-indigo-50/70 border border-indigo-200 rounded-xl px-3 py-2.5 cursor-pointer font-bold text-indigo-800">
+                    <input type="checkbox" id="permEditRates" class="rounded text-indigo-600"> صلاحية تعديل الأسعار
+                </label>
+                <label class="flex items-center gap-2 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2.5 cursor-pointer font-bold text-amber-800">
+                    <input type="checkbox" id="permManageUsers" class="rounded text-amber-600"> صلاحية إدارة المستخدمين
+                </label>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-2">
+            <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                <input type="checkbox" id="staffActive" checked class="rounded text-emerald-600"> الحساب نشط ومسموح له بالدخول
+            </label>
+            <button type="submit" id="staffSubmitBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2.5 rounded-xl transition shadow-sm">
+                <i class="fa-solid fa-user-plus ml-1"></i> حفظ بيانات المستخدم
+            </button>
+        </div>
+    </form>
+
+    <!-- جدول المستخدمين -->
+    <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+        <table class="w-full text-right text-xs">
+            <thead class="bg-slate-100 text-slate-700 font-black border-b border-slate-200">
+                <tr>
+                    <th class="py-3 px-4">المستخدم</th>
+                    <th class="py-3 px-4">اسم الدخول</th>
+                    <th class="py-3 px-4">الدور</th>
+                    <th class="py-3 px-4">التبويبات</th>
+                    <th class="py-3 px-4">الصلاحيات الدقيقة</th>
+                    <th class="py-3 px-4">الحالة</th>
+                    <th class="py-3 px-4 text-center">الإجراءات</th>
+                </tr>
+            </thead>
+            <tbody id="staffUsersTableBody" class="divide-y divide-slate-100 bg-white">
+                <!-- يتم تعبئته ديناميكياً -->
+            </tbody>
+        </table>
+    </div>
+</div>
+  
   
   <!-- قسم سجل المحذوفات الناعمة في الإعدادات -->
     <div class="mt-8 border-t border-slate-200 pt-6">
