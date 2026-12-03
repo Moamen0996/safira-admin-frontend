@@ -484,6 +484,343 @@ function switchTab(tabId, clickedButton) {
 window.switchTab = switchTab;
 window.renderTabs = renderTabs;
 
+
+// ==========================================
+// إدارة المستخدمين والصلاحيات الدقيقة
+// ==========================================
+const ALL_SYSTEM_TABS = [
+    { id: 'overview', name: 'نظرة عامة', icon: 'fa-chart-pie' },
+    { id: 'shipments', name: 'إدارة الشحنات', icon: 'fa-boxes-stacked' },
+    { id: 'warehouse', name: 'المخزن والمرتجعات', icon: 'fa-warehouse' },
+    { id: 'customers', name: 'خدمة العملاء والشات', icon: 'fa-headset' },
+    { id: 'merchants', name: 'إدارة التجار', icon: 'fa-store' },
+    { id: 'couriers', name: 'المناديب الميدانيون', icon: 'fa-motorcycle' },
+    { id: 'finance', name: 'الخزينة والمصروفات', icon: 'fa-wallet' },
+    { id: 'settings', name: 'إعدادات النظام', icon: 'fa-gear' }
+];
+
+const ROLE_PERMISSION_PRESETS = {
+    manager: {
+        tabs: ['overview', 'shipments', 'warehouse', 'customers', 'merchants', 'couriers', 'finance'],
+        actions: { delete: false, settle: true, edit_rates: true, manage_users: false }
+    },
+    accountant: {
+        tabs: ['overview', 'finance'],
+        actions: { delete: false, settle: true, edit_rates: false, manage_users: false }
+    },
+    warehouse: {
+        tabs: ['shipments', 'warehouse'],
+        actions: { delete: false, settle: false, edit_rates: false, manage_users: false }
+    },
+    customer_service: {
+        tabs: ['shipments', 'customers'],
+        actions: { delete: false, settle: false, edit_rates: false, manage_users: false }
+    },
+    custom: {
+        tabs: ['overview', 'shipments'],
+        actions: { delete: false, settle: false, edit_rates: false, manage_users: false }
+    }
+};
+
+function getStaffUsersList() {
+    window.appData = window.appData || {};
+    if (!Array.isArray(window.appData.staffUsers)) {
+        try {
+            const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+            window.appData.staffUsers = Array.isArray(cached.staffUsers) ? cached.staffUsers : [];
+        } catch (e) {
+            window.appData.staffUsers = [];
+        }
+    }
+    return window.appData.staffUsers;
+}
+
+function saveStaffUsersStore(list) {
+    window.appData = window.appData || {};
+    window.appData.staffUsers = list;
+    try {
+        const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+        localStorage.setItem('app_shipping_data', JSON.stringify({
+            ...cached,
+            ...window.appData,
+            staffUsers: list
+        }));
+    } catch (e) {}
+
+    if (typeof saveData === 'function') {
+        try { saveData(); } catch (e) {}
+    }
+}
+
+function isOwnerAccount(user = currentUser) {
+    if (!user) return false;
+    const u = String(user.username || user.name || '').toLowerCase().trim();
+    const r = String(user.role || '').toLowerCase().trim();
+    return u === 'moamen' || u === 'believer' || u === 'owner' || u === 'مؤمن' || r === 'owner' || r === 'admin';
+}
+
+function hasPermission(actionKey) {
+    if (!currentUser) return false;
+    if (isOwnerAccount(currentUser)) return true;
+    return Boolean(currentUser.permissions && currentUser.permissions[actionKey]);
+}
+
+function applyRolePreset(presetKey) {
+    const preset = ROLE_PERMISSION_PRESETS[presetKey] || ROLE_PERMISSION_PRESETS.custom;
+    document.querySelectorAll('input[name="staffTab"]').forEach(cb => {
+        cb.checked = preset.tabs.includes(cb.value);
+    });
+    const pDel = document.getElementById('permDelete');
+    const pSet = document.getElementById('permSettle');
+    const pRat = document.getElementById('permEditRates');
+    const pUsr = document.getElementById('permManageUsers');
+    if (pDel) pDel.checked = Boolean(preset.actions.delete);
+    if (pSet) pSet.checked = Boolean(preset.actions.settle);
+    if (pRat) pRat.checked = Boolean(preset.actions.edit_rates);
+    if (pUsr) pUsr.checked = Boolean(preset.actions.manage_users);
+}
+
+function resetStaffUserForm() {
+    const form = document.getElementById('staffUserForm');
+    if (form) form.reset();
+    const editInput = document.getElementById('staffEditingUsername');
+    if (editInput) editInput.value = '';
+    const userInput = document.getElementById('staffUsername');
+    if (userInput) userInput.disabled = false;
+    const submitBtn = document.getElementById('staffSubmitBtn');
+    if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-user-plus ml-1"></i> حفظ بيانات المستخدم';
+    const activeCb = document.getElementById('staffActive');
+    if (activeCb) activeCb.checked = true;
+    applyRolePreset('custom');
+}
+
+function saveStaffUser(event) {
+    event.preventDefault();
+    if (!hasPermission('manage_users')) {
+        if (typeof showNotification === 'function') {
+            showNotification('ليس لديك صلاحية إدارة المستخدمين', 'error');
+        }
+        return;
+    }
+
+    const editingUsername = (document.getElementById('staffEditingUsername')?.value || '').trim();
+    const name = (document.getElementById('staffFullName')?.value || '').trim();
+    const username = (document.getElementById('staffUsername')?.value || '').trim();
+    const password = document.getElementById('staffPassword')?.value || '';
+    const role = document.getElementById('staffRolePreset')?.value || 'custom';
+    const active = Boolean(document.getElementById('staffActive')?.checked);
+
+    const allowedTabs = Array.from(document.querySelectorAll('input[name="staffTab"]:checked')).map(cb => cb.value);
+    const permissions = {
+        delete: Boolean(document.getElementById('permDelete')?.checked),
+        settle: Boolean(document.getElementById('permSettle')?.checked),
+        edit_rates: Boolean(document.getElementById('permEditRates')?.checked),
+        manage_users: Boolean(document.getElementById('permManageUsers')?.checked)
+    };
+
+    if (!name || !username) return;
+
+    const list = [...getStaffUsersList()];
+    const existingIndex = list.findIndex(u => String(u.username).toLowerCase() === String(editingUsername || username).toLowerCase());
+
+    const record = {
+        name,
+        username,
+        password: password || (existingIndex >= 0 ? list[existingIndex].password : '123456'),
+        role,
+        allowedTabs,
+        permissions,
+        active,
+        updatedAt: new Date().toISOString().slice(0, 10)
+    };
+
+    if (existingIndex >= 0) {
+        list[existingIndex] = record;
+    } else {
+        list.push(record);
+    }
+
+    saveStaffUsersStore(list);
+    renderStaffUsersTable();
+    resetStaffUserForm();
+
+    if (typeof showNotification === 'function') {
+        showNotification('تم حفظ بيانات المستخدم وصلاحياته بنجاح', 'success');
+    }
+}
+
+function editStaffUser(username) {
+    if (!hasPermission('manage_users')) return;
+    const user = getStaffUsersList().find(u => u.username === username);
+    if (!user) return;
+
+    document.getElementById('staffEditingUsername').value = user.username;
+    document.getElementById('staffFullName').value = user.name || '';
+    const userEl = document.getElementById('staffUsername');
+    userEl.value = user.username || '';
+    userEl.disabled = true;
+    document.getElementById('staffPassword').value = user.password || '';
+    document.getElementById('staffRolePreset').value = user.role || 'custom';
+    document.getElementById('staffActive').checked = user.active !== false;
+
+    const tabs = Array.isArray(user.allowedTabs) ? user.allowedTabs : [];
+    document.querySelectorAll('input[name="staffTab"]').forEach(cb => {
+        cb.checked = tabs.includes(cb.value);
+    });
+
+    document.getElementById('permDelete').checked = Boolean(user.permissions?.delete);
+    document.getElementById('permSettle').checked = Boolean(user.permissions?.settle);
+    document.getElementById('permEditRates').checked = Boolean(user.permissions?.edit_rates);
+    document.getElementById('permManageUsers').checked = Boolean(user.permissions?.manage_users);
+
+    document.getElementById('staffSubmitBtn').innerHTML = '<i class="fa-solid fa-floppy-disk ml-1"></i> تحديث المستخدم';
+}
+
+function toggleStaffUserActive(username) {
+    if (!hasPermission('manage_users')) return;
+    const list = getStaffUsersList().map(u => u.username === username ? { ...u, active: u.active === false } : u);
+    saveStaffUsersStore(list);
+    renderStaffUsersTable();
+}
+
+function deleteStaffUser(username) {
+    if (!hasPermission('manage_users')) return;
+    if (!confirm(`هل أنت متأكد من حذف المستخدم (${username})؟`)) return;
+    const list = getStaffUsersList().filter(u => u.username !== username);
+    saveStaffUsersStore(list);
+    renderStaffUsersTable();
+}
+
+function renderStaffUsersTable() {
+    const tbody = document.getElementById('staffUsersTableBody');
+    if (!tbody) return;
+
+    const list = getStaffUsersList();
+    if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center py-6 text-slate-400 font-bold">لا يوجد مستخدمون مضافون بعد</td></tr>`;
+        return;
+    }
+
+    const tabMap = Object.fromEntries(ALL_SYSTEM_TABS.map(t => [t.id, t.name]));
+    const roleLabels = {
+        manager: 'مدير تشغيل',
+        accountant: 'محاسب مالي',
+        warehouse: 'مسئول مخزن',
+        customer_service: 'خدمة عملاء',
+        custom: 'مخصص'
+    };
+
+    tbody.innerHTML = list.map(u => {
+        const tabBadges = (u.allowedTabs || []).map(id =>
+            `<span class="inline-block bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md text-[10px] font-bold m-0.5">${tabMap[id] || id}</span>`
+        ).join('') || '<span class="text-slate-400">-</span>';
+
+        const finePerms = [
+            u.permissions?.delete ? `<span class="bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md text-[10px] font-bold m-0.5">حذف</span>` : '',
+            u.permissions?.settle ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-md text-[10px] font-bold m-0.5">تسويات</span>` : '',
+            u.permissions?.edit_rates ? `<span class="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-md text-[10px] font-bold m-0.5">أسعار</span>` : '',
+            u.permissions?.manage_users ? `<span class="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md text-[10px] font-bold m-0.5">مستخدمين</span>` : ''
+        ].filter(Boolean).join('') || '<span class="text-slate-400 text-[10px]">لا توجد صلاحيات دقيقة</span>';
+
+        const isActive = u.active !== false;
+
+        return `
+            <tr class="hover:bg-slate-50 transition">
+                <td class="py-3 px-4 font-bold text-slate-800">${u.name}</td>
+                <td class="py-3 px-4 font-mono text-slate-600">${u.username}</td>
+                <td class="py-3 px-4 font-bold text-slate-700">${roleLabels[u.role] || u.role}</td>
+                <td class="py-3 px-4 max-w-[220px]">${tabBadges}</td>
+                <td class="py-3 px-4 max-w-[180px]">${finePerms}</td>
+                <td class="py-3 px-4">
+                    <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+                        ${isActive ? 'نشط' : 'موقوف'}
+                    </span>
+                </td>
+                <td class="py-3 px-4 text-center space-x-1 space-x-reverse">
+                    <button type="button" onclick="editStaffUser('${u.username}')" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px]" title="تعديل"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" onclick="toggleStaffUserActive('${u.username}')" class="bg-amber-50 hover:bg-amber-100 text-amber-700 px-2.5 py-1.5 rounded-lg font-bold text-[11px]" title="تفعيل/إيقاف"><i class="fa-solid fa-power-off"></i></button>
+                    <button type="button" onclick="deleteStaffUser('${u.username}')" class="bg-rose-50 hover:bg-rose-100 text-rose-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px]" title="حذف"><i class="fa-solid fa-trash"></i></button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+// دعم تسجيل الدخول للمستخدمين المضافين + تمرير صلاحياتهم
+const _origHandleLogin = typeof handleLogin === 'function' ? handleLogin : null;
+if (_origHandleLogin) {
+    window.handleLogin = async function(event) {
+        const uInput = document.getElementById('loginUser')?.value?.trim() || '';
+        const pInput = document.getElementById('loginPass')?.value?.trim() || '';
+        const matchedStaff = getStaffUsersList().find(
+            s => String(s.username).toLowerCase() === uInput.toLowerCase() && String(s.password) === pInput
+        );
+
+        if (matchedStaff) {
+            event.preventDefault();
+            if (matchedStaff.active === false) {
+                if (typeof showNotification === 'function') showNotification('هذا الحساب موقوف حالياً', 'error');
+                return;
+            }
+            currentUser = {
+                name: matchedStaff.name,
+                username: matchedStaff.username,
+                role: matchedStaff.role || 'custom',
+                allowedTabs: matchedStaff.allowedTabs || [],
+                permissions: matchedStaff.permissions || {}
+            };
+            sessionStorage.setItem('safira_current_user', JSON.stringify(currentUser));
+            document.getElementById('loginOverlay')?.classList.add('hidden');
+            document.getElementById('mainDashboard')?.classList.remove('hidden');
+            if (typeof initDashboardWithRoleDetails === 'function') initDashboardWithRoleDetails();
+            if (typeof showNotification === 'function') showNotification(`مرحباً بك ${currentUser.name}`, 'success');
+            return;
+        }
+        return _origHandleLogin(event);
+    };
+}
+
+// تحديث renderTabs لاحترام allowedTabs للمستخدم المخصص مع الإبقاء على الأدوار الافتراضية
+const _origRenderTabs = typeof renderTabs === 'function' ? renderTabs : null;
+if (_origRenderTabs) {
+    window.renderTabs = function() {
+        renderStaffUsersTable();
+        if (currentUser && !isOwnerAccount(currentUser) && Array.isArray(currentUser.allowedTabs)) {
+            const container = document.getElementById('navigationTabsContainer');
+            if (!container) return;
+            const tabs = ALL_SYSTEM_TABS.filter(t => currentUser.allowedTabs.includes(t.id));
+            if (!tabs.length) {
+                container.innerHTML = `<div class="p-4 text-rose-600 font-bold text-center">لا توجد تبويبات مفعلة لهذا الحساب.</div>`;
+                return;
+            }
+            if (!currentTab || !tabs.some(t => t.id === currentTab)) {
+                currentTab = tabs[0].id;
+            }
+            container.innerHTML = tabs.map(t => `
+                <button type="button" onclick="switchTab('${t.id}', this)" class="tab-btn px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${currentTab === t.id ? 'bg-emerald-600 text-white shadow-md' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'}">
+                    <i class="fa-solid ${t.icon}"></i> ${t.name}
+                </button>
+            `).join('');
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+            const activeEl = document.getElementById(currentTab);
+            if (activeEl) activeEl.classList.remove('hidden');
+            return;
+        }
+        return _origRenderTabs();
+    };
+}
+
+window.hasPermission = hasPermission;
+window.applyRolePreset = applyRolePreset;
+window.resetStaffUserForm = resetStaffUserForm;
+window.saveStaffUser = saveStaffUser;
+window.editStaffUser = editStaffUser;
+window.toggleStaffUserActive = toggleStaffUserActive;
+window.deleteStaffUser = deleteStaffUser;
+window.renderStaffUsersTable = renderStaffUsersTable;
+
+
+
 function renderOverviewStats() {
     let shipments = appData.shipments || [];
     if (currentUser && currentUser.role === 'merchant') {
