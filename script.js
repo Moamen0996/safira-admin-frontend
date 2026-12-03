@@ -528,6 +528,8 @@ function renderChart() {
         }
     });
 }
+
+
 // ==========================================
 // 2. دالة عرض الجدول السريعة والديناميكية للأسعار
 // ==========================================
@@ -544,7 +546,9 @@ function renderShipmentsTable() {
         }
     }
 
-    let shipments = appData.shipments || [];
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    let shipments = Array.isArray(store.shipments) ? store.shipments : [];
+
     if (currentUser && currentUser.role === 'merchant') {
         shipments = shipments.filter(s => s.merchant === currentUser.name);
     }
@@ -572,19 +576,26 @@ function renderShipmentsTable() {
     let rowsHTML = '';
     for (let i = 0; i < shipments.length; i++) {
         let s = shipments[i];
-        
+
         // حساب السعر ديناميكياً ودقيقاً لكل منطقة ومحافظة
-        const computedRates = getRatesForLocation(s.city, s.region || s.address);
-     const isFinalizedShipment = String(s.status || '').trim() === 'تم التسليم' || Boolean(s.settled || s.isSettled);
-let mShip = isFinalizedShipment
-    ? (s.mShip ?? computedRates.merchantPrice)
-    : computedRates.merchantPrice;
-        
+        const computedRates = (typeof getRatesForLocation === 'function')
+            ? getRatesForLocation(s.city, s.region || s.address)
+            : { merchantPrice: 100, courierPrice: 35 };
+
+        const isFinalizedShipment = String(s.status || '').trim() === 'تم التسليم' || Boolean(s.settled || s.isSettled);
+        let mShip = isFinalizedShipment
+            ? (s.mShip ?? computedRates.merchantPrice)
+            : computedRates.merchantPrice;
+
+        if (!isFinalizedShipment) {
+            s.mShip = computedRates.merchantPrice;
+            s.cShip = computedRates.courierPrice;
+        }
+
         // cShip موجود في الداتا بس مش هيظهر في الجدول حسب طلبك
         let amountVal = s.amount || s.cod || s.cost || s.total || 0;
         let detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '';
         let notesVal = s.notes || s.note || s.remarks || '-';
-        // سبب الحالة / رأي العميل - بيجي من أي حقل من دول
         let statusReason = s.statusReason || s.statusNote || s.returnReason || s.rejectReason || s.deliveryNote || s.customerFeedback || s.customerOpinion || '';
         let statusLabel = s.status || 'جديدة';
         let isReturned = statusLabel.includes('مرتجع') || statusLabel.includes('رفض') || statusLabel.includes('رفض الاستلام') || statusLabel.includes('ملغي');
@@ -626,6 +637,8 @@ let mShip = isFinalizedShipment
 
 window.renderShipmentsTable = renderShipmentsTable;
 window.handleSavePricingRate = handleSavePricingRate;
+
+
 
 // دالة فتح تفاصيل الشحنة والأوردر عند النقر عليه - نسخة دورة الشحنة الكاملة
 window.openShipmentDetailsModal = async function(waybillId) {
