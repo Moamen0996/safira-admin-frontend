@@ -109,21 +109,61 @@ function generateId() {
     return '_' + Math.random().toString(36).substr(2, 9);
 }
 
+
+
 async function loadCloudData() {
     if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
-    
+
     try {
-        showNotification("... جاري جلب البيانات من السيرفر السحابي", "info");
-        
+        if (typeof showNotification === 'function') {
+            showNotification("... جاري جلب البيانات من السيرفر السحابي", "info");
+        }
+
+        // جمع معرفات الشحنات المحذوفة محلياً لتفادي عودتها للجدول النشط
+        const deletedIdsSet = new Set();
+        try {
+            const archivedShipments = (typeof getAllSoftDeletedForCategory === 'function')
+                ? getAllSoftDeletedForCategory('shipments')
+                : JSON.parse(localStorage.getItem('safira_deleted_shipments') || '[]');
+            if (Array.isArray(archivedShipments)) {
+                archivedShipments.forEach(item => {
+                    const idVal = item && (item.id || item._id || item.code || item.waybill);
+                    if (idVal !== undefined && idVal !== null && String(idVal).trim() !== '') {
+                        deletedIdsSet.add(String(idVal).trim());
+                    }
+                });
+            }
+        } catch (e) {}
+
         // 1. جلب الشحنات
         const shipmentsRes = await fetch(`${API_BASE_URL}/shipments`).catch(() => null);
         if (shipmentsRes && shipmentsRes.ok) {
             const data = await shipmentsRes.json();
             const list = data.shipments || data.data || data || [];
-            if (list.length > 0) {
+            if (Array.isArray(list) && list.length > 0) {
+                const activeShipments = list.filter(serverShipment => {
+                    const sId = String(serverShipment.id || serverShipment._id || serverShipment.code || serverShipment.waybill || '').trim();
+                    const isMarkedDeleted = Boolean(serverShipment.isDeleted) || (sId && deletedIdsSet.has(sId));
+
+                    if (isMarkedDeleted && typeof recordSoftDelete === 'function') {
+                        const alreadyArchived = sId && deletedIdsSet.has(sId);
+                        if (!alreadyArchived) {
+                            recordSoftDelete(
+                                'shipments',
+                                serverShipment,
+                                serverShipment.deleteReason || 'محذوفة من السيرفر',
+                                serverShipment.deletedBy || null
+                            );
+                            if (sId) deletedIdsSet.add(sId);
+                        }
+                    }
+
+                    return !isMarkedDeleted;
+                });
+
                 // منع عودة الشحنات التي تم إسنادها للمندوب لجدول المخزن
-                appData.shipments = list.map(serverShipment => {
-                    const localMatch = (appData.shipments || []).find(loc => 
+                appData.shipments = activeShipments.map(serverShipment => {
+                    const localMatch = (appData.shipments || []).find(loc =>
                         String(loc.id || loc._id || loc.waybill) === String(serverShipment.id || serverShipment._id || serverShipment.waybill)
                     );
                     // لو الشحنة محلية وتم إسنادها بالفعل، نحتفظ بحالتها المحلية لكي لا تعود للمخزن
@@ -157,6 +197,8 @@ async function loadCloudData() {
             }
         }
 
+        if (typeof saveData === 'function') saveData(appData);
+
         // تحديث كافة واجهات العرض والصفحات تلقائياً دون استثناء
         if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
         if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
@@ -164,14 +206,21 @@ async function loadCloudData() {
         if (typeof renderCouriersSection === 'function') renderCouriersSection();
         if (typeof renderFinancePage === 'function') renderFinancePage();
         if (typeof renderOverviewStats === 'function') renderOverviewStats();
+        if (typeof renderSoftDeleteData === 'function') renderSoftDeleteData();
 
-        showNotification("تم تحديث البيانات بنجاح!", "success");
+        if (typeof showNotification === 'function') {
+            showNotification("تم تحديث البيانات بنجاح!", "success");
+        }
     } catch (err) {
         console.error("Cloud fetch error:", err);
-        showNotification("تعذر الاتصال بالسيرفر، العرض من التخزين المحلي.", "warning");
+        if (typeof showNotification === 'function') {
+            showNotification("تعذر الاتصال بالسيرفر، العرض من التخزين المحلي.", "warning");
+        }
     }
 }
 window.loadCloudData = loadCloudData;
+
+
 function checkLoginState() {
     const userStr = sessionStorage.getItem('safira_current_user');
     if (userStr) {
