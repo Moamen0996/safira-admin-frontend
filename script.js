@@ -1037,13 +1037,87 @@ function resetGovernorateFilter() {
 
 
 
+
+
+
+// ==========================================
+// 0. دالة تصحيح أسعار الشحنات النشطة تلقائياً
+// ==========================================
+function recalculateActiveShipmentsRates() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+    if (!store || !Array.isArray(store.shipments)) return;
+
+    let updatedCount = 0;
+
+    store.shipments = store.shipments.map(s => {
+        if (!s || s.isDeleted) return s;
+
+        const st = String(s.status || '').trim();
+        const isFinalized =
+            st === 'تم التسليم' ||
+            st === 'delivered' ||
+            s.settled === true ||
+            s.isSettled === true ||
+            s.merchantSettled === true ||
+            s.courierSettled === true;
+
+        if (isFinalized) return s;
+
+        const computed = (typeof getRatesForLocation === 'function')
+            ? getRatesForLocation(s.city, s.region || s.address)
+            : { merchantPrice: 100, courierPrice: 35 };
+
+        const nextMShip = Number(computed.merchantPrice) || 100;
+        const nextCShip = Number(computed.courierPrice) || 35;
+
+        if (Number(s.mShip) !== nextMShip || Number(s.cShip) !== nextCShip) {
+            updatedCount++;
+            return {
+                ...s,
+                mShip: nextMShip,
+                shippingFee: nextMShip,
+                cShip: nextCShip,
+                courierCommission: nextCShip
+            };
+        }
+
+        return s;
+    });
+
+    window.appData = store;
+
+    if (updatedCount > 0) {
+        try {
+            const cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+            localStorage.setItem('app_shipping_data', JSON.stringify({
+                ...cachedLocal,
+                ...store,
+                rates: store.rates || [],
+                courierRates: store.courierRates || [],
+                shipments: store.shipments
+            }));
+        } catch (e) {}
+
+        if (typeof saveData === 'function') {
+            try { saveData(store); } catch (e) {}
+        }
+    }
+
+    if (typeof renderShipmentsTable === 'function') {
+        renderShipmentsTable();
+    }
+    if (typeof renderWarehouseTables === 'function') {
+        renderWarehouseTables();
+    }
+}
+window.recalculateActiveShipmentsRates = recalculateActiveShipmentsRates;
+
 // ==========================================
 // 1. دالة التحميل والعرض الشاملة (مؤمنة محلياً وسحابياً)
 // ==========================================
 async function loadRatesSmartly() {
     window.appData = window.appData || {};
 
-    // قراءة النسخة المحلية الاحتياطية أولاً
     let cachedLocal = {};
     try {
         cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
@@ -1070,11 +1144,9 @@ async function loadRatesSmartly() {
         const serverRates = Array.isArray(data?.rates) ? data.rates : (Array.isArray(data?.data?.rates) ? data.data.rates : null);
         const serverCourierRates = Array.isArray(data?.courierRates) ? data.courierRates : (Array.isArray(data?.data?.courierRates) ? data.data.courierRates : null);
 
-        // لا نستبدل البيانات بـ [] لو السيرفر رجّع فاضي ولدينا بيانات محفوظة
         window.appData.rates = (serverRates && serverRates.length > 0) ? serverRates : fallbackRates;
         window.appData.courierRates = (serverCourierRates && serverCourierRates.length > 0) ? serverCourierRates : fallbackCourierRates;
 
-        // حفظ النسخة المحدثة في localStorage
         try {
             localStorage.setItem('app_shipping_data', JSON.stringify({
                 ...cachedLocal,
@@ -1086,6 +1158,7 @@ async function loadRatesSmartly() {
 
         renderMerchantPricingTable(window.appData.rates);
         renderCourierPricingTable(window.appData.courierRates);
+        recalculateActiveShipmentsRates();
 
         console.log("تم تحميل وعرض الأسعار والعمولات بنجاح سحابياً");
     } catch (error) {
@@ -1094,6 +1167,7 @@ async function loadRatesSmartly() {
         window.appData.courierRates = fallbackCourierRates;
         renderMerchantPricingTable(window.appData.rates);
         renderCourierPricingTable(window.appData.courierRates);
+        recalculateActiveShipmentsRates();
     }
 }
 window.loadRatesSmartly = loadRatesSmartly;
@@ -1163,9 +1237,16 @@ function getRatesForLocation(city, region) {
     let courierPrice = 35;
 
     try {
-        const dataSource = window.appData || { rates: [], courierRates: [] };
-        const rates = dataSource.rates || [];
-        const courierRates = dataSource.courierRates || [];
+        let rates = Array.isArray(window.appData?.rates) ? window.appData.rates : [];
+        let courierRates = Array.isArray(window.appData?.courierRates) ? window.appData.courierRates : [];
+
+        if (!rates.length || !courierRates.length) {
+            try {
+                const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+                if (!rates.length && Array.isArray(cached.rates)) rates = cached.rates;
+                if (!courierRates.length && Array.isArray(cached.courierRates)) courierRates = cached.courierRates;
+            } catch (e) {}
+        }
 
         const cTrim = (city || '').toString().trim().toLowerCase();
         const rTrim = (region || '').toString().trim().toLowerCase();
@@ -1180,13 +1261,13 @@ function getRatesForLocation(city, region) {
         if (!mMatch) {
             mMatch = rates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region || r.area));
         }
-        if (mMatch) merchantPrice = parseFloat(mMatch.price || mMatch.rate || 0) || 100;
+        if (mMatch) merchantPrice = parseFloat(mMatch.price ?? mMatch.rate ?? 0) || 100;
 
         let cMatch = courierRates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && String(r.region || r.area || '').trim().toLowerCase() === rTrim && rTrim !== '');
         if (!cMatch) {
             cMatch = courierRates.find(r => String(r.city || r.governorate || '').trim().toLowerCase() === cTrim && isGeneralRegion(r.region || r.area));
         }
-        if (cMatch) courierPrice = parseFloat(cMatch.price || cMatch.rate || 0) || 35;
+        if (cMatch) courierPrice = parseFloat(cMatch.price ?? cMatch.rate ?? 0) || 35;
     } catch (err) {
         console.error("خطأ في جلب السعر للموقع:", err);
     }
@@ -1269,19 +1350,19 @@ async function renderCourierPricingTable(preloadedCourierRates) {
     }).join('');
 }
 window.renderCourierPricingTable = renderCourierPricingTable;
+
 // ==========================================
 // 5. دوال الفتح والإغلاق الخاصة بالتجار والمناديب
 // ==========================================
-
 function openAddMerchantPricingModal() {
     window.currentPricingTarget = 'merchant';
     const modal = document.getElementById('addMerchantPricingModal');
     const title = document.getElementById('pricingModalTitle');
     const label = document.getElementById('ratePriceLabel');
-    
+
     if (title) title.innerHTML = `<i class="fa-solid fa-store text-indigo-600"></i> إضافة سعر شحن جديد (للتاجر)`;
     if (label) label.innerText = `سعر الشحن (ج.م)`;
-    
+
     const form = document.querySelector('#addMerchantPricingModal form');
     if (form) form.reset();
 
@@ -1294,10 +1375,10 @@ function openAddCourierPricingModal() {
     const modal = document.getElementById('addMerchantPricingModal');
     const title = document.getElementById('pricingModalTitle');
     const label = document.getElementById('ratePriceLabel');
-    
+
     if (title) title.innerHTML = `<i class="fa-solid fa-motorcycle text-emerald-600"></i> إضافة عمولة جديدة (للمندوب)`;
     if (label) label.innerText = `عمولة المندوب (ج.م)`;
-    
+
     const form = document.querySelector('#addMerchantPricingModal form');
     if (form) form.reset();
 
@@ -1339,24 +1420,18 @@ async function handleSavePricingRate(event) {
         return;
     }
 
-    // إغلاق النافذة وتصفير الفورم بعد التحقق من صحة البيانات
     const modal = document.getElementById('addMerchantPricingModal');
     if (modal) modal.classList.add('hidden');
     const form = document.querySelector('#addMerchantPricingModal form');
     if (form) form.reset();
 
-    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? String(API_BASE_URL).replace(/\/+$/, '')
-        : '';
-    const ratesEndpoint = rawBase ? `${rawBase}/rates` : '/api/rates';
+    const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
+    const ratesEndpoint = apiBase.endsWith('/api') ? `${apiBase}/rates` : `${apiBase}/api/rates`;
 
     try {
         if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
-        if (typeof appData === 'undefined' || !appData) {
-            window.appData = {};
-        }
+        window.appData = window.appData || {};
 
-        // قراءة النسخة المحلية الحالية كـ fallback آمن
         let localSnapshot = {};
         try {
             localSnapshot = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
@@ -1364,15 +1439,14 @@ async function handleSavePricingRate(event) {
             localSnapshot = {};
         }
 
-        let rates = Array.isArray(appData.rates) && appData.rates.length
-            ? [...appData.rates]
+        let rates = Array.isArray(window.appData.rates) && window.appData.rates.length
+            ? [...window.appData.rates]
             : (Array.isArray(localSnapshot.rates) ? [...localSnapshot.rates] : []);
 
-        let courierRates = Array.isArray(appData.courierRates) && appData.courierRates.length
-            ? [...appData.courierRates]
+        let courierRates = Array.isArray(window.appData.courierRates) && window.appData.courierRates.length
+            ? [...window.appData.courierRates]
             : (Array.isArray(localSnapshot.courierRates) ? [...localSnapshot.courierRates] : []);
 
-        // محاولة سحب أحدث نسخة من السيرفر دون تصفير المحلي لو فشل الطلب
         try {
             const getRes = await fetch(ratesEndpoint, { cache: 'no-store' });
             if (getRes && getRes.ok) {
@@ -1413,17 +1487,16 @@ async function handleSavePricingRate(event) {
             targetArray.push(newItem);
         }
 
-        // تحديث appData والتخزين المحلي فوراً لضمان عدم ضياع السعر
-        appData.rates = rates;
-        appData.courierRates = courierRates;
+        window.appData.rates = rates;
+        window.appData.courierRates = courierRates;
+
         try {
-            const mergedStorage = { ...localSnapshot, ...appData, rates, courierRates };
+            const mergedStorage = { ...localSnapshot, ...window.appData, rates, courierRates };
             localStorage.setItem('app_shipping_data', JSON.stringify(mergedStorage));
         } catch (lsErr) {
             console.warn("تعذر الحفظ في localStorage:", lsErr);
         }
 
-        // إرسال البيانات المحدثة للسحابة
         const postRes = await fetch(ratesEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1431,14 +1504,13 @@ async function handleSavePricingRate(event) {
         });
 
         if (postRes && postRes.ok) {
-            if (typeof loadRatesSmartly === 'function') {
-                await loadRatesSmartly();
-            }
+            await loadRatesSmartly();
             if (typeof showNotification === 'function') {
                 showNotification("تم حفظ السعر ومزامنته سحابياً بنجاح", "success");
             }
             console.log("✅ تم الحفظ السحابي المباشر والتحديث بنجاح تام");
         } else {
+            recalculateActiveShipmentsRates();
             console.warn("⚠️ تم الحفظ محلياً لكن استجابة السيرفر لم تكن ناجحة:", postRes?.status);
             if (typeof showNotification === 'function') {
                 showNotification("تم الحفظ محلياً، يرجى مراجعة اتصال السيرفر", "warning");
@@ -1457,6 +1529,10 @@ async function handleSavePricingRate(event) {
     }
 }
 window.handleSavePricingRate = handleSavePricingRate;
+
+
+
+
 // ==========================================
 // 7. دوال الحذف السحابي المباشر
 // ==========================================
