@@ -5177,40 +5177,115 @@ async function handleSaveTransaction(event) {
 window.handleSaveTransaction = handleSaveTransaction;
 
 
+let isDeletingShipment = false;
+
 async function requestDeleteShipment(shipmentId) {
-    let cleanId = shipmentId ? String(shipmentId).replace('#','').trim() : null;
-    if (!cleanId) { showNotification("رقم الشحنة غير متوفر للحذف", "error"); return; }
+    if (isDeletingShipment) return;
+
+    let cleanId = shipmentId ? String(shipmentId).replace('#', '').trim() : null;
+    if (!cleanId) {
+        if (typeof showNotification === 'function') showNotification("رقم الشحنة غير متوفر للحذف", "error");
+        return;
+    }
+
     if (!confirm(`هل أنت متأكد من حذف الشحنة رقم ${cleanId} ؟`)) return;
-    const reason = prompt('ليه هتحذف الشحنة دي؟ اكتب السبب عشان يفضل في الـ history:');
-    if (reason === null) return;
+
+    const reasonInput = prompt('ليه هتحذف الشحنة دي؟ اكتب السبب عشان يفضل في الأرشيف:');
+    if (reasonInput === null) return;
+    const reason = reasonInput.trim() || 'بدون سبب';
+
+    isDeletingShipment = true;
     try {
-        const res = await fetch(`${API_BASE_URL}/shipments?id=${cleanId}`, {
+        const actor = (typeof getCurrentUserName === 'function' && getCurrentUserName())
+            || (typeof currentUser !== 'undefined' && (currentUser?.name || currentUser?.username))
+            || 'النظام';
+        const deletedAtIso = new Date().toISOString();
+
+        const shipmentObj = (window.appData && Array.isArray(appData.shipments))
+            ? appData.shipments.find(s => String(s.id || s._id || s.code) === cleanId)
+            : null;
+
+        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? API_BASE_URL
+            : 'https://safira-logistic.vercel.app/api';
+        const apiBase = rawBase.replace(/\/+$/, '');
+
+        const res = await fetch(`${apiBase}/shipments?id=${encodeURIComponent(cleanId)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 isDeleted: true,
-                deleteReason: reason || 'بدون سبب',
-               deletedBy: getCurrentUserName(),
-deletedAt: new Date().toISOString()
+                deleteReason: reason,
+                deletedBy: actor,
+                deletedAt: deletedAtIso
             })
         });
-        const d = await res.json();
-        if (res.ok && d.success) { loadCloudData(); showNotification("اتحذفت بس لسه موجودة في الـ History", "success"); }
-        else showNotification(d.message || "فشل حذف الشحنة", "error");
-    } catch (e) { showNotification("حدث خطأ في الاتصال بالسيرفر", "error"); }
+
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && (d.success !== false)) {
+            const archivePayload = {
+                ...(shipmentObj || { id: cleanId, code: cleanId }),
+                isDeleted: true,
+                deleteReason: reason,
+                deletedBy: actor,
+                deletedAt: new Date(deletedAtIso).toLocaleString('ar-EG')
+            };
+
+            if (typeof recordSoftDelete === 'function') {
+                recordSoftDelete('shipments', archivePayload, reason, actor);
+            }
+
+            if (window.appData && Array.isArray(appData.shipments)) {
+                appData.shipments = appData.shipments.filter(
+                    s => String(s.id || s._id || s.code) !== cleanId
+                );
+                if (typeof saveData === 'function') saveData(appData);
+            }
+
+            if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+            if (typeof renderSoftDeleteData === 'function') renderSoftDeleteData();
+            if (typeof loadCloudData === 'function') loadCloudData();
+
+            if (typeof showNotification === 'function') {
+                showNotification("تم نقل الشحنة إلى سجل المحذوفات الناعمة بنجاح", "success");
+            }
+        } else {
+            if (typeof showNotification === 'function') {
+                showNotification(d.message || "فشل حذف الشحنة", "error");
+            }
+        }
+    } catch (e) {
+        console.error('Delete shipment error:', e);
+        if (typeof showNotification === 'function') {
+            showNotification("حدث خطأ في الاتصال بالسيرفر", "error");
+        }
+    } finally {
+        isDeletingShipment = false;
+    }
 }
 
 async function restoreShipment(shipmentId) {
-    let cleanId = String(shipmentId).replace('#','').trim();
+    let cleanId = String(shipmentId).replace('#', '').trim();
     if (!confirm(`ترجع الشحنة رقم ${cleanId} تاني؟`)) return;
-    const res = await fetch(`${API_BASE_URL}/shipments?id=${cleanId}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+
+    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : 'https://safira-logistic.vercel.app/api';
+    const apiBase = rawBase.replace(/\/+$/, '');
+
+    const res = await fetch(`${apiBase}/shipments?id=${encodeURIComponent(cleanId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isDeleted: false })
     });
-    const d = await res.json();
-    if (d.success) { loadCloudData(); showNotification('رجعت الشحنة', 'success'); }
-}
 
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && (d.success !== false)) {
+        if (typeof loadCloudData === 'function') loadCloudData();
+        if (typeof renderSoftDeleteData === 'function') renderSoftDeleteData();
+        if (typeof showNotification === 'function') showNotification('رجعت الشحنة', 'success');
+    }
+}
 function openWaybillModal(id) {
     const s = appData.shipments.find(x => (x.id || x._id) === id);
     if (!s) return;
