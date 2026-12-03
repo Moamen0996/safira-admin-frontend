@@ -3249,29 +3249,45 @@ window.initLiveCouriersTrackingMap = initLiveCouriersTrackingMap;
 
 
 
-
 // دالة لحساب المبلغ النهائي المطلوب تحصيله من العميل بناءً على نوع التاجر
 function calculateFinalShipmentAmount(shipment, merchantData) {
-    let baseAmount = Number(shipment.amount || shipment.cost || 0);
-    
+    if (!shipment) return 0;
+
+    const baseAmount = Number(shipment.amount ?? shipment.cod ?? shipment.cost ?? shipment.total ?? 0) || 0;
+
     // البحث عن بيانات التاجر المرتبط بالشحنة لمعرفة نوع الشحن الخاص به
     let merchant = merchantData;
-    if (!merchant && typeof appData !== 'undefined' && appData.merchants) {
-        merchant = appData.merchants.find(m => m.name === shipment.merchant);
+    if (!merchant && typeof appData !== 'undefined' && Array.isArray(appData.merchants)) {
+        const merchantName = (typeof shipment.merchant === 'object' && shipment.merchant)
+            ? (shipment.merchant.name || shipment.merchant.username)
+            : shipment.merchant;
+
+        merchant = appData.merchants.find(
+            m => m && String(m.name || m.username || '').trim() === String(merchantName || '').trim()
+        );
     }
 
-    // إذا كان التاجر غير شامل الشحن (exclusive)، يتم إضافة سعر الشحن للمبلغ
+    // إذا كان التاجر غير شامل الشحن (exclusive)، يتم إضافة سعر شحن التاجر للمبلغ
     if (merchant && merchant.shippingType === 'exclusive') {
-        // جلب سعر الشحن للمحافظة والمنطقة الخاصة بالشحنة
-        const computedRates = getRatesForLocation ? getRatesForLocation(shipment.city, shipment.region || shipment.address) : { courierPrice: 50 };
-        const shippingFee = Number(computedRates.courierPrice || shipment.cShip || 50);
-        
+        const computedRates = (typeof getRatesForLocation === 'function')
+            ? getRatesForLocation(shipment.city, shipment.region || shipment.address)
+            : { merchantPrice: 100 };
+
+        const shippingFee = Number(
+            computedRates.merchantPrice ??
+            shipment.mShip ??
+            shipment.shippingFee ??
+            shipment.shippingCost ??
+            100
+        ) || 0;
+
         return baseAmount + shippingFee;
     }
 
     // إذا كان التاجر شامل الشحن (inclusive)، يظل المبلغ كما هو تماماً
     return baseAmount;
 }
+window.calculateFinalShipmentAmount = calculateFinalShipmentAmount;
 
 // ==========================================
 // 3. دالة اعتماد واستلام الشحنة في المخزن
