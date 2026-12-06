@@ -4655,13 +4655,20 @@ const targetId = String(id || '').trim();
   s.renewedAt = new Date().toISOString();
   s.renewedBy = getCurrentUserName();
   s.notes = (s.notes||'') + ' | تم التجديد محاولة '+s.attempt;
-  saveDataSafe(); renderWarehouseReturns();
+  saveDataSafe();
+  if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
+  if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+  if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
   alert('تم التجديد - '+s.code+' بقت محاولة '+s.attempt+' وحالتها جديد');
 }
 function openWarehouseShipmentsModal(){
-  var list = getWarehouseReturns();
-  document.getElementById('wsBody').innerHTML = '<table class="w-full text-sm"><thead><tr><th>كود</th><th>تاجر</th><th>عميل / رقم / منطقة / محافظة</th><th>مندوب</th><th>سبب</th><th>مبلغ</th><th>اكشن</th></tr></thead><tbody>'+list.map(function(s){ return '<tr class="border-b"><td>'+s.code+'</td><td>'+s.merchant+'</td><td>'+s.customer+' / '+(s.phone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td><td>'+(s.courier||'-')+'</td><td>'+s.status+' - '+(s.notes||'')+'</td><td>'+s.cod+'</td><td><button onclick="renewShipment(\''+s.code+'\')" class="bg-green-600 text-white px-2 rounded">اعادة تجديد</button></td></tr>'; }).join('')+'</tbody></table>';
-  document.getElementById('warehouseShipmentsModal').classList.remove('hidden');
+ var list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : [];
+  var wsBody = document.getElementById('wsBody');
+  var wsModal = document.getElementById('warehouseShipmentsModal');
+  if (wsBody) {
+    wsBody.innerHTML = '<table class="w-full text-sm"><thead><tr><th>كود</th><th>تاجر</th><th>عميل / رقم / منطقة / محافظة</th><th>مندوب</th><th>سبب</th><th>مبلغ</th><th>اكشن</th></tr></thead><tbody>'+list.map(function(s){ var sid = s.code || s.id || ''; return '<tr class="border-b"><td>'+sid+'</td><td>'+(s.merchant||'-')+'</td><td>'+(s.customer||s.customerName||'-')+' / '+(s.phone||s.customerPhone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td><td>'+(s.courier||s.courierName||'-')+'</td><td>'+(s.status||'-')+' - '+(s.notes||s.note||'')+'</td><td>'+(s.cod||s.amount||0)+'</td><td><button onclick="renewShipment(\''+sid+'\')" class="bg-green-600 text-white px-2 rounded">اعادة تجديد</button></td></tr>'; }).join('')+'</tbody></table>';
+  }
+  if (wsModal) wsModal.classList.remove('hidden');
 }
 function closeWarehouseShipmentsModal(){ document.getElementById('warehouseShipmentsModal').classList.add('hidden'); }
 
