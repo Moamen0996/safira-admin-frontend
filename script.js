@@ -3941,18 +3941,24 @@ async function handleSaveShipment(event) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: id, _id: id, code: id, ...updatedData })
         });
-        const result = await response.json();
+      const rawText = await response.text().catch(() => '');
+        let result = {};
+        try {
+            result = rawText ? JSON.parse(rawText) : {};
+        } catch (e) {
+            result = { message: rawText };
+        }
         if (response.ok) {
             // حدث اللي في الذاكرة فورا بنفس القيم
             const s = appData.shipments.find(x => String(x.id || x._id) === String(id) || String(x.code) === String(id));
             if (s) Object.assign(s, updatedData);
+            if (typeof saveData === 'function') saveData(appData);
             alert("تم تعديل بيانات الشحنة بنجاح");
             closeEditShipmentModal();
             window.currentEditingShipmentId = null;
-            if (typeof loadShipments === 'function') loadShipments();
-        } else {
-            alert("حدث خطأ أثناء التعديل: " + (result.message || ''));
-        }
+            if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+            if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
+            
     } catch (err) {
         console.error(err);
         alert("فشل الاتصال بالسيرفر أثناء تعديل الشحنة");
