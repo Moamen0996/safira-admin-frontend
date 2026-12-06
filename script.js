@@ -4617,7 +4617,8 @@ function assignSelectedReturns(){
   var by = getCurrentUserName();
   var total=0, count=0;
   (appData.shipments||[]).forEach(function(s){
-    if(_selectedReturnIds.has(s.code||s.id)){
+    const sid = String(s.code || s.id || s._id || s.waybill || '').trim();
+      if(_selectedReturnIds.has(sid)){
       if(s.assignedToMerchant) return;
       var deduct = Number(s.cod||s.amount||0) + Number(s.shippingFee||s.mShip||0);
       total+=deduct; count++;
@@ -4640,7 +4641,10 @@ function canRenew(s){
   return true;
 }
 function renewShipment(id){
-  var s = (appData.shipments||[]).find(function(x){ return (x.code||x.id)===id; });
+const targetId = String(id || '').trim();
+  var s = (appData.shipments||[]).find(function(x){
+    return String(x.code || x.id || x._id || x.waybill || '').trim() === targetId;
+  });
   if(!s) return;
   if(!canRenew(s)) return alert('التجديد بعد المحاولة التانية بصلاحية الاونر بس');
   if(!confirm('تجديد '+s.code+' - هتطلع تاني محاولة '+((s.attempt||1)+1)+' ؟')) return;
