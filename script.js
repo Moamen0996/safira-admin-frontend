@@ -6369,18 +6369,6 @@ document.addEventListener("click", async function (e) {
 
 
 
-
-// الاستماع لتغير حالة رؤية الصفحة (Page Visibility API)
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        stopSmartPolling();
-        console.log("تم إيقاف التحديث المؤقت لأن المستخدم غادر التبويب.");
-    } else {
-        startSmartPolling();
-        console.log("تم استئناف التحديث الذكي لأن المستخدم عاد للتبويب.");
-    }
-});
-
 // الاستماع لأي ضغطة على أزرار التبويبات العلوية ديناميكياً
 document.addEventListener('click', (event) => {
     const tabButton = event.target.closest('[data-tab]'); // أو بناءً على الكلاس أو الـ attribute المستخدم في التوليد
