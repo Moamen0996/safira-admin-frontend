@@ -6204,7 +6204,7 @@ window.openAddCairoCourierCommissionModal = window.openAddCairoCourierCommission
 
 document.addEventListener("DOMContentLoaded", async () => {
     try {
-        if (typeof ensureAppDatastructure === 'function') ensureAppDatastructure();
+        if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
         
         // التحقق من حالة تسجيل الدخول واستدعاء التحديث السحابي التلقائي //
         checkLoginState();
