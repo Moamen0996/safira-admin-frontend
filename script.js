@@ -3948,7 +3948,7 @@ async function handleSaveShipment(event) {
         } catch (e) {
             result = { message: rawText };
         }
-        if (response.ok) {
+       if (response.ok) {
             // حدث اللي في الذاكرة فورا بنفس القيم
             const s = appData.shipments.find(x => String(x.id || x._id) === String(id) || String(x.code) === String(id));
             if (s) Object.assign(s, updatedData);
@@ -3958,6 +3958,11 @@ async function handleSaveShipment(event) {
             window.currentEditingShipmentId = null;
             if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
             if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
+        } else {
+            alert("حدث خطأ أثناء التعديل: " + (result.message || ""));
+        }
+    } catch (err) {
+        
             
     } catch (err) {
         console.error(err);
