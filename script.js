@@ -3600,10 +3600,28 @@ function updateSelectedWarehouseTotals() {
 }
 window.updateSelectedWarehouseTotals = updateSelectedWarehouseTotals;
 
-// كائن لتخزين الماركرز النشطة لكل مندوب لضمان التحديث السلس
-const courierMarkers = {};
+// ==========================================
+// منظومة تتبع مواقع المناديب الحية (دمج كامل ومصحح)
+// ==========================================
+window.courierMarkers = window.courierMarkers || {};
+const courierMarkers = window.courierMarkers;
+
 let pollingInterval = null;
-const POLLING_DELAY = 10000; // تحديث كل 10 ثوانٍ
+const POLLING_DELAY = typeof window.POLLING_DELAY === 'number' ? window.POLLING_DELAY : 10000; // تحديث كل 10 ثوانٍ
+window.POLLING_DELAY = POLLING_DELAY;
+
+let isFetchingCouriersLocations = false;
+
+function getCouriersLocationsUrl() {
+    const base =
+        typeof API_BASE_URL !== 'undefined' && API_BASE_URL
+            ? String(API_BASE_URL).trim().replace(/\/+$/, '')
+            : 'https://safira-logistic.vercel.app/api';
+
+    return base.endsWith('/api')
+        ? `${base}/couriers?action=locations`
+        : `${base}/api/couriers?action=locations`;
+}
 
 // 1. دالة تهيئة الخريطة (تُستدعى عند فتح تبويب الخريطة لأول مرة)
 function initLiveCouriersTrackingMap() {
@@ -3615,43 +3633,61 @@ function initLiveCouriersTrackingMap() {
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; Safira Logistics'
         }).addTo(window.liveMapInstance);
+    } else {
+        setTimeout(() => {
+            try {
+                window.liveMapInstance.invalidateSize();
+            } catch (e) {}
+        }, 150);
     }
 
-    if (typeof startSmartPolling === 'function') {
-        startSmartPolling();
-    }
+    startSmartPolling();
 }
-window.initLiveCouriersTrackingMap = initLiveCouriersTrackingMap;
 
 // 2. دالة تحديث ماركرز المناديب على الخريطة دون إعادة رسمها (تمنع الوميض)
 function updateCouriersMapMarkers(couriersLocations) {
-    if (!window.liveMapInstance) return;
+    if (!window.liveMapInstance || typeof L === 'undefined') return;
+
+    const list = Array.isArray(couriersLocations)
+        ? couriersLocations
+        : Array.isArray(couriersLocations?.couriers)
+        ? couriersLocations.couriers
+        : Array.isArray(couriersLocations?.data)
+        ? couriersLocations.data
+        : [];
 
     const activeCourierIds = new Set();
 
-    couriersLocations.forEach(c => {
-        const courierId = c._id || c.id || c.courierId;
-        const lat = c.lat || (c.location && c.location.lat);
-        const lng = c.lng || (c.location && c.location.lng);
+    list.forEach(c => {
+        if (!c) return;
 
-        if (!lat || !lng) return;
+        const rawId = c._id || c.id || c.courierId;
+        const lat = Number(c.lat ?? c.location?.lat);
+        const lng = Number(c.lng ?? c.location?.lng);
 
+        if (!rawId || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+        const courierId = String(rawId);
         activeCourierIds.add(courierId);
+
+        const courierName = c.courierName || c.name || 'مندوب';
+        const phone = c.phone || 'غير مسجل';
+        const updatedText = c.updatedAt
+            ? new Date(c.updatedAt).toLocaleTimeString('ar-EG')
+            : 'الآن';
 
         const popupContent = `
             <div class="text-xs font-bold">
-                <i class="fa-solid fa-motorcycle text-safira-600"></i> المندوب: ${c.courierName || c.name || 'مندوب'}<br>
-                📞 هاتف: ${c.phone || 'غير مسجل'}<br>
-                ⏱️ آخر تحديث: ${c.updatedAt ? new Date(c.updatedAt).toLocaleTimeString('ar-EG') : 'الآن'}
+                <i class="fa-solid fa-motorcycle text-safira-600"></i> المندوب: ${courierName}<br>
+                📞 هاتف: ${phone}<br>
+                ⏱️ آخر تحديث: ${updatedText}
             </div>
         `;
 
         if (courierMarkers[courierId]) {
-            // تحديث إحداثيات الماركر الموجود مسبقاً بسلاسة
             courierMarkers[courierId].setLatLng([lat, lng]);
             courierMarkers[courierId].setPopupContent(popupContent);
         } else {
-            // إنشاء ماركر جديد للمندوب الجديد
             const marker = L.marker([lat, lng]).bindPopup(popupContent);
             marker.addTo(window.liveMapInstance);
             courierMarkers[courierId] = marker;
@@ -3661,7 +3697,9 @@ function updateCouriersMapMarkers(couriersLocations) {
     // إزالة المناديب غير النشطين من الخريطة لتنظيف الذاكرة
     Object.keys(courierMarkers).forEach(courierId => {
         if (!activeCourierIds.has(courierId)) {
-            window.liveMapInstance.removeLayer(courierMarkers[courierId]);
+            try {
+                window.liveMapInstance.removeLayer(courierMarkers[courierId]);
+            } catch (e) {}
             delete courierMarkers[courierId];
         }
     });
@@ -3673,22 +3711,26 @@ async function fetchCouriersLocationsSmart() {
         return;
     }
 
+    if (isFetchingCouriersLocations) {
+        return;
+    }
+    isFetchingCouriersLocations = true;
+
     try {
-fetch('https://safira-logistic.vercel.app/api/couriers?action=locations')
+        const response = await fetch(getCouriersLocationsUrl(), { cache: 'no-store' });
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
-        
+
         const couriers = await response.json();
-        
-        // تحديث الخريطة بالبيانات الجديدة
         updateCouriersMapMarkers(couriers);
-        
     } catch (error) {
         console.error("خطأ في جلب مواقع المناديب الحية:", error);
     } finally {
-        // جدولة الطلب القادم فقط إذا كانت الصفحة نشطة
+        isFetchingCouriersLocations = false;
+        // جدولة الطلب القادم فقط إذا كانت الصفحة نشطة والصفحة/الخريطة ظاهرة
         if (!document.hidden && document.getElementById('liveCouriersMap')) {
+            if (pollingInterval) clearTimeout(pollingInterval);
             pollingInterval = setTimeout(fetchCouriersLocationsSmart, POLLING_DELAY);
         }
     }
@@ -3708,18 +3750,23 @@ function stopSmartPolling() {
 }
 
 // 5. الاستماع لتغير حالة رؤية التبويب (Page Visibility API)
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        stopSmartPolling();
-    } else {
-        if (document.getElementById('liveCouriersMap')) {
+if (!window.__safiraVisibilityChangeBound) {
+    window.__safiraVisibilityChangeBound = true;
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+            stopSmartPolling();
+        } else if (document.getElementById('liveCouriersMap')) {
             startSmartPolling();
         }
-    }
-});
+    });
+}
 
-// ربط الدالة بالنافذة لضمان استدعائها من الواجهة عند الضغط على زر تبويب الخريطة
+// ربط الدوال بالنافذة لضمان استدعائها من الواجهة
 window.initLiveCouriersTrackingMap = initLiveCouriersTrackingMap;
+window.updateCouriersMapMarkers = updateCouriersMapMarkers;
+window.fetchCouriersLocationsSmart = fetchCouriersLocationsSmart;
+window.startSmartPolling = startSmartPolling;
+window.stopSmartPolling = stopSmartPolling;
 
 
 
@@ -6321,47 +6368,7 @@ document.addEventListener("click", async function (e) {
 }, true);
 
 
-// دالة جلب بيانات المناديب وتحديث الخريطة
-async function fetchCouriersLocationsSmart() {
-    // إيقاف التحديث فوراً إذا كانت الصفحة غير مرئية للمستخدم (خارج التبويب)
-    if (document.hidden) {
-        return;
-    }
 
-    try {
-        const response = await fetch('https://safira-logistic.vercel.app/api/couriers?action=locations');
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const couriers = await response.json();
-
-        // تحديث الخريطة بالبيانات الجديدة دون إعادة رسم الصفحة بالكامل
-        updateCouriersMapMarkers(couriers);
-
-    } catch (error) {
-        console.error("خطأ في جلب مواقع المناديب الحية:", error);
-    } finally {
-        // جدولة الطلب القادم فقط بعد انتهاء الطلب الحالي لعدم تراكم الطلبات
-        if (!document.hidden) {
-            pollingInterval = setTimeout(fetchCouriersLocationsSmart, POLLING_DELAY);
-        }
-    }
-}
-
-// بدء عملية الـ Polling الذكي
-function startSmartPolling() {
-    if (pollingInterval) clearTimeout(pollingInterval);
-    fetchCouriersLocationsSmart();
-}
-
-// إيقاف الـ Polling تماماً لتوفير الموارد
-function stopSmartPolling() {
-    if (pollingInterval) {
-        clearTimeout(pollingInterval);
-        pollingInterval = null;
-    }
-}
 
 // الاستماع لتغير حالة رؤية الصفحة (Page Visibility API)
 document.addEventListener("visibilitychange", () => {
