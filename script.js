@@ -281,22 +281,32 @@ async function handleLogin(event) {
 
         const data = await res.json();
 
-        if (res.ok && (data.success || data.token || data.user || data.role)) {
-            currentUser = data.user || data;
-            
+        const serverUser = data.user || data.admin || data.staff || data.data || null;
+        if (res.ok && (data.success || data.token || serverUser || data.role)) {
+            currentUser = (serverUser && typeof serverUser === 'object')
+                ? { ...serverUser }
+                : { ...(typeof data === 'object' ? data : {}) };
+
+            currentUser.username = currentUser.username || currentUser.userName || u;
+            currentUser.name = currentUser.name || currentUser.fullName || currentUser.username || u;
+
             if (!currentUser.role) {
-                if (u === "owner" || u === "مؤمن") currentUser.role = "owner";
-                else if (u === "manager") currentUser.role = "manager";
-                else if (u === "accountant") currentUser.role = "accountant";
-                else if (u === "warehouse") currentUser.role = "warehouse";
+                const lowU = String(currentUser.username).toLowerCase().trim();
+                if (lowU === "owner" || lowU === "moamen" || lowU === "believer" || u === "مؤمن") currentUser.role = "owner";
+                else if (lowU === "manager") currentUser.role = "manager";
+                else if (lowU === "accountant") currentUser.role = "accountant";
+                else if (lowU === "warehouse") currentUser.role = "warehouse";
                 else currentUser.role = "customer_service";
             }
 
             sessionStorage.setItem('safira_current_user', JSON.stringify(currentUser));
             document.getElementById('loginOverlay').classList.add('hidden');
             document.getElementById('mainDashboard').classList.remove('hidden');
-            
+
             initDashboardWithRoleDetails();
+            if (typeof loadCloudData === 'function') {
+                await loadCloudData();
+            }
             showNotification("تم تسجيل الدخول بنجاح من السيرفر!", "success");
             return;
         } else {
@@ -309,12 +319,12 @@ async function handleLogin(event) {
             else if (u === "accountant") assignedRole = "accountant";
             else if (u === "warehouse") assignedRole = "warehouse";
 
-            currentUser = { role: assignedRole, name: u };
+            currentUser = { username: u, role: assignedRole, name: u };
             sessionStorage.setItem('safira_current_user', JSON.stringify(currentUser));
-            
+
             document.getElementById('loginOverlay').classList.add('hidden');
             document.getElementById('mainDashboard').classList.remove('hidden');
-            
+
             initDashboardWithRoleDetails();
             showNotification(`مرحباً بك (${u}) - وضع التشغيل المحلي التجريبي`, "success");
             return;
