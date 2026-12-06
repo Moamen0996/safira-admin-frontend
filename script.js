@@ -68,6 +68,36 @@ window.onload = async function() {
 };
 
 
+function getCurrentUserName() {
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        return currentUser.name || currentUser.username || currentUser.email || currentUser.phone || 'الإدارة';
+    }
+    if (typeof currentAdmin !== 'undefined' && currentAdmin) {
+        return currentAdmin.name || 'الإدارة';
+    }
+    try {
+        const raw = sessionStorage.getItem('safira_current_user')
+            || localStorage.getItem('currentUser')
+            || localStorage.getItem('adminName')
+            || '';
+        if (!raw) return 'الإدارة';
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed.name || parsed.username || parsed.email || raw;
+        } catch (e) {
+            return raw;
+        }
+    } catch (e) {
+        return 'الإدارة';
+    }
+}
+window.getCurrentUserName = getCurrentUserName;
+
+
+
+
+
+
 // دالة التأمين لبيانات التطبيق
 function ensureAppDataStructure() {
     if (typeof window.appData === 'undefined' || !window.appData) {
@@ -4478,11 +4508,7 @@ window.RETURN_STATUSES = RETURN_STATUSES;
 var _currentReturnMerchant = null;
 var _selectedReturnIds = new Set();
 
-function getCurrentUserName(){
-  if (typeof currentUser !== 'undefined' && currentUser) return currentUser.name || currentUser.email || currentUser.phone || 'ادمن';
-  if (typeof currentAdmin !== 'undefined' && currentAdmin) return currentAdmin.name || 'ادمن';
-  return localStorage.getItem('currentUser') || localStorage.getItem('adminName') || 'ادمن';
-}
+
 function getCurrentRole(){
   if (typeof currentUser !== 'undefined' && currentUser && currentUser.role) return currentUser.role;
   return localStorage.getItem('role') || 'owner';
