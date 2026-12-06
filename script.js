@@ -190,9 +190,9 @@ async function loadCloudData() {
                         String(loc.id || loc._id || loc.waybill) === String(serverShipment.id || serverShipment._id || serverShipment.waybill)
                     );
                     // لو الشحنة محلية وتم إسنادها بالفعل، نحتفظ بحالتها المحلية لكي لا تعود للمخزن
-                    if (localMatch && (localMatch.status === 'مع المندوب' || localMatch.courierAssigned)) {
-                        return localMatch;
-                    }
+                    if (localMatch && !serverShipment.status && (localMatch.status === 'مع المندوب' || localMatch.courierAssigned)) {
+    return localMatch;
+}
                     return serverShipment;
                 });
             }
