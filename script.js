@@ -1326,7 +1326,91 @@ function resetGovernorateFilter() {
 
 
 
+// ==========================================
+// دالة موحدة لتصحيح أسعار الشحنات النشطة تلقائياً
+// ==========================================
+function recalculateActiveShipmentsRates() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+    if (!store || !Array.isArray(store.shipments)) return;
 
+    let updatedCount = 0;
+
+    store.shipments = store.shipments.map((s) => {
+        if (!s || s.isDeleted) return s;
+
+        const st = String(s.status || '').trim();
+        // حماية الشحنات المسلمة أو المسوّاة مالياً من تعديل الأسعار بأثر رجعي
+        const isFinalized =
+            st === 'تم التسليم' ||
+            st === 'delivered' ||
+            s.settled === true ||
+            s.isSettled === true ||
+            s.merchantSettled === true ||
+            s.courierSettled === true;
+
+        if (isFinalized) return s;
+
+        const computed =
+            typeof getRatesForLocation === 'function'
+                ? getRatesForLocation(s.city, s.region || s.address, s.shippingType)
+                : { merchantPrice: 100, courierPrice: 35 };
+
+        const nextMShip = Number(computed?.merchantPrice) || 100;
+        const nextCShip = Number(computed?.courierPrice) || 35;
+
+        if (Number(s.mShip) !== nextMShip || Number(s.cShip) !== nextCShip) {
+            updatedCount++;
+            return {
+                ...s,
+                mShip: nextMShip,
+                shippingFee: nextMShip,
+                cShip: nextCShip,
+                courierCommission: nextCShip
+            };
+        }
+
+        return s;
+    });
+
+    window.appData = store;
+
+    if (updatedCount > 0) {
+        try {
+            const cachedLocal = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+            localStorage.setItem(
+                'app_shipping_data',
+                JSON.stringify({
+                    ...cachedLocal,
+                    ...store,
+                    rates: store.rates || [],
+                    courierRates: store.courierRates || [],
+                    shipments: store.shipments
+                })
+            );
+        } catch (e) {
+            console.warn('تعذر تحديث التخزين المحلي بعد إعادة حساب الأسعار:', e);
+        }
+
+        if (typeof saveData === 'function') {
+            try {
+                saveData(store);
+            } catch (e) {
+                console.warn('تعذر استدعاء saveData بعد إعادة حساب الأسعار:', e);
+            }
+        }
+
+        if (typeof renderShipmentsTable === 'function') {
+            renderShipmentsTable();
+        }
+        if (typeof renderWarehouseTables === 'function') {
+            renderWarehouseTables();
+        }
+    }
+
+    console.log(`🔄 تم تحديث أسعار ${updatedCount} شحنة نشطة تلقائياً من جدول الأسعار`);
+}
+
+window.recalculateActiveShipmentsRates = recalculateActiveShipmentsRates;
 
 
 
