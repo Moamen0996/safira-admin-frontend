@@ -3971,10 +3971,7 @@ async function handleSaveShipment(event) {
         } else {
             alert("حدث خطأ أثناء التعديل: " + (result.message || ""));
         }
-    } catch (err) {
-        
-            
-    } catch (err) {
+   } catch (err) {
         console.error(err);
         alert("فشل الاتصال بالسيرفر أثناء تعديل الشحنة");
     } finally {
