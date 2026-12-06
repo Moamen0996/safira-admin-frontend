@@ -4596,15 +4596,55 @@ function openWarehouseShipmentsModal(){
   document.getElementById('warehouseShipmentsModal').classList.remove('hidden');
 }
 function closeWarehouseShipmentsModal(){ document.getElementById('warehouseShipmentsModal').classList.add('hidden'); }
-function approveWarehouseReturn(id){
-  var s = (appData.shipments||[]).find(function(x){ return (x.code||x.id)===id; });
-  if(!s) return;
-  s.warehouseApproved = true;
-  s.warehouseReceivedAt = new Date().toISOString();
-  s.warehouseApprovedAt = new Date().toISOString();
-  saveDataSafe(); renderWarehouseReturns();
+
+// ==========================================
+// دالة موحدة لاعتماد استلام المرتجع في المخزن
+// ==========================================
+function approveWarehouseReturn(codeOrId) {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+    if (!store || !Array.isArray(store.shipments)) return;
+
+    const targetKey = String(codeOrId ?? '').trim();
+    if (!targetKey) return;
+
+    const s = store.shipments.find(function (x) {
+        return x && !x.isDeleted && String(x.code || x.id || '').trim() === targetKey;
+    });
+    if (!s) return;
+
+    const nowIso = new Date().toISOString();
+
+    s.warehouseApproved = true;
+    s.warehouseApprovedAt = nowIso;
+    s.warehouseReceivedAt = nowIso;
+    s.warehouseApprovedBy =
+        typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
+    s.status = 'في المخزن';
+
+    if (typeof saveDataSafe === 'function') {
+        saveDataSafe();
+    } else if (typeof saveData === 'function') {
+        saveData(store);
+    }
+
+    if (typeof renderWarehouseReturns === 'function') {
+        renderWarehouseReturns();
+    }
+    if (typeof renderWarehouseReturnsTable === 'function') {
+        renderWarehouseReturnsTable();
+    }
 }
-document.addEventListener('DOMContentLoaded', renderWarehouseReturns);
+
+window.approveWarehouseReturn = approveWarehouseReturn;
+
+if (!window.__safiraWarehouseReturnsDomReady) {
+    window.__safiraWarehouseReturnsDomReady = true;
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof renderWarehouseReturns === 'function') {
+            renderWarehouseReturns();
+        }
+    });
+}
 
 
 // ==========================================
