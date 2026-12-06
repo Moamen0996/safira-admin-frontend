@@ -1823,37 +1823,60 @@ function closeMerchantPricingModal() {
 window.closeMerchantPricingModal = closeMerchantPricingModal;
 
 // ==========================================
-// 6. دالة الحفظ السحابي المباشر (محصنة ضد الفقد والتكرار)
+// دالة موحدة لحفظ أسعار الشحن والعمولات (سحابياً ومحلياً)
 // ==========================================
+let isSavingPricingRate = false;
+
 async function handleSavePricingRate(event) {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
     }
 
+    if (isSavingPricingRate) return;
     if (typeof isCloudSyncInProgress !== 'undefined' && isCloudSyncInProgress) return;
+
+    isSavingPricingRate = true;
     if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = true;
 
-    const submitBtn = event?.submitter || document.querySelector('#addMerchantPricingModal button[type="submit"]');
-    if (submitBtn) submitBtn.disabled = true;
+    const submitBtn =
+        (event && event.target && event.target.closest('button, input[type="submit"]')) ||
+        event?.submitter ||
+        document.querySelector(
+            '#addMerchantPricingModal button[type="submit"], #pricingModal button[type="submit"], #rateModal button[type="submit"], [id*="pricing"] button[type="submit"]'
+        );
 
-    const cityVal = document.getElementById('rateCity')?.value.trim();
-    const regionVal = document.getElementById('rateRegion')?.value.trim() || 'عام للمحافظة';
-    const shippingTypeVal = document.getElementById('rateShippingType')?.value.trim() || 'عادي';
-    const rawPrice = document.getElementById('ratePrice')?.value.trim();
-    const priceNum = Number(rawPrice);
-
-    if (!cityVal || rawPrice === '' || Number.isNaN(priceNum)) {
-        alert("يرجى إدخال المحافظة والسعر بشكل صحيح.");
-        if (submitBtn) submitBtn.disabled = false;
-        if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = false;
-        return;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.dataset.saving = '1';
     }
 
-    const modal = document.getElementById('addMerchantPricingModal');
-    if (modal) modal.classList.add('hidden');
-    const form = document.querySelector('#addMerchantPricingModal form');
-    if (form) form.reset();
+    const cityInput = document.getElementById('rateCity') || document.getElementById('pricingCity');
+    const regionInput = document.getElementById('rateRegion') || document.getElementById('pricingRegion');
+    const typeInput = document.getElementById('rateShippingType') || document.getElementById('pricingType') || document.getElementById('rateType');
+    const priceInput = document.getElementById('ratePrice') || document.getElementById('pricingPrice');
+
+    const cityVal = cityInput ? cityInput.value.trim() : '';
+    const regionVal = regionInput ? (regionInput.value.trim() || 'عام للمحافظة') : 'عام للمحافظة';
+    const shippingTypeVal = typeInput ? (typeInput.value.trim() || 'عادي') : 'عادي';
+    const rawPrice = priceInput ? priceInput.value.trim() : '';
+    const priceNum = Number(rawPrice);
+
+    if (!cityVal || rawPrice === '' || Number.isNaN(priceNum) || priceNum < 0) {
+        if (typeof showNotification === 'function') {
+            showNotification("يرجى إدخال المحافظة والسعر بشكل صحيح", "error");
+        } else {
+            alert("يرجى إدخال المحافظة والسعر بشكل صحيح.");
+        }
+
+        isSavingPricingRate = false;
+        if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.dataset.saving = '0';
+        }
+        return;
+    }
 
     const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
     const ratesEndpoint = apiBase.endsWith('/api') ? `${apiBase}/rates` : `${apiBase}/api/rates`;
@@ -1869,35 +1892,54 @@ async function handleSavePricingRate(event) {
             localSnapshot = {};
         }
 
-        let rates = Array.isArray(window.appData.rates) && window.appData.rates.length
-            ? [...window.appData.rates]
-            : (Array.isArray(localSnapshot.rates) ? [...localSnapshot.rates] : []);
+        let rates =
+            Array.isArray(window.appData.rates) && window.appData.rates.length
+                ? [...window.appData.rates]
+                : Array.isArray(localSnapshot.rates)
+                ? [...localSnapshot.rates]
+                : [];
 
-        let courierRates = Array.isArray(window.appData.courierRates) && window.appData.courierRates.length
-            ? [...window.appData.courierRates]
-            : (Array.isArray(localSnapshot.courierRates) ? [...localSnapshot.courierRates] : []);
+        let courierRates =
+            Array.isArray(window.appData.courierRates) && window.appData.courierRates.length
+                ? [...window.appData.courierRates]
+                : Array.isArray(localSnapshot.courierRates)
+                ? [...localSnapshot.courierRates]
+                : [];
 
+        // جلب أحدث نسخة من السيرفر قبل التعديل لتقليل احتمالية فقدان تعديلات أخرى
         try {
             const getRes = await fetch(ratesEndpoint, { cache: 'no-store' });
             if (getRes && getRes.ok) {
                 const cloudData = await getRes.json().catch(() => ({}));
                 const serverRates = Array.isArray(cloudData.rates)
                     ? cloudData.rates
-                    : (Array.isArray(cloudData.data?.rates) ? cloudData.data.rates : null);
+                    : Array.isArray(cloudData.data?.rates)
+                    ? cloudData.data.rates
+                    : null;
                 const serverCourierRates = Array.isArray(cloudData.courierRates)
                     ? cloudData.courierRates
-                    : (Array.isArray(cloudData.data?.courierRates) ? cloudData.data.courierRates : null);
+                    : Array.isArray(cloudData.data?.courierRates)
+                    ? cloudData.data.courierRates
+                    : null;
 
                 if (serverRates && serverRates.length > 0) rates = [...serverRates];
                 if (serverCourierRates && serverCourierRates.length > 0) courierRates = [...serverCourierRates];
             }
         } catch (getErr) {
-            console.warn("تعذر جلب الأسعار من السيرفر قبل الحفظ، سيتم الاعتماد على النسخة الحالية:", getErr);
+            console.warn("تعذر جلب الأسعار من السيرفر قبل الحفظ، سيتم الاعتماد على النسخة المحلية:", getErr);
         }
 
         const targetArray = window.currentPricingTarget === 'courier' ? courierRates : rates;
 
+        const existingIndex = targetArray.findIndex(
+            (r) =>
+                String(r.city || '').trim().toLowerCase() === cityVal.toLowerCase() &&
+                String(r.region || '').trim().toLowerCase() === regionVal.toLowerCase() &&
+                String(r.shippingType || '').trim().toLowerCase() === shippingTypeVal.toLowerCase()
+        );
+
         const newItem = {
+            ...(existingIndex >= 0 ? targetArray[existingIndex] : {}),
             city: cityVal,
             region: regionVal,
             shippingType: shippingTypeVal,
@@ -1905,14 +1947,8 @@ async function handleSavePricingRate(event) {
             updatedAt: new Date().toISOString()
         };
 
-        const existingIndex = targetArray.findIndex(
-            r => String(r.city || '').trim().toLowerCase() === cityVal.toLowerCase() &&
-                 String(r.region || '').trim().toLowerCase() === regionVal.toLowerCase() &&
-                 String(r.shippingType || '').trim().toLowerCase() === shippingTypeVal.toLowerCase()
-        );
-
         if (existingIndex >= 0) {
-            targetArray[existingIndex] = { ...targetArray[existingIndex], ...newItem };
+            targetArray[existingIndex] = newItem;
         } else {
             targetArray.push(newItem);
         }
@@ -1927,37 +1963,61 @@ async function handleSavePricingRate(event) {
             console.warn("تعذر الحفظ في localStorage:", lsErr);
         }
 
-        const postRes = await fetch(ratesEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rates, courierRates })
-        });
+        let syncedOk = false;
+        try {
+            const postRes = await fetch(ratesEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rates, courierRates })
+            });
+            syncedOk = Boolean(postRes && postRes.ok);
+        } catch (postErr) {
+            console.warn("تعذر الاتصال بالسيرفر أثناء إرسال الأسعار:", postErr);
+        }
 
-        if (postRes && postRes.ok) {
+        // إغلاق المودال وتصفير النموذج
+        if (typeof closeMerchantPricingModal === 'function') {
+            closeMerchantPricingModal();
+        }
+        const modal = document.getElementById('addMerchantPricingModal');
+        if (modal) modal.classList.add('hidden');
+        const form = document.querySelector('#addMerchantPricingModal form, #pricingModal form, #rateModal form');
+        if (form) form.reset();
+
+        // تحديث الواجهة والجداول والطلبات النشطة إن لزم
+        if (syncedOk && typeof loadRatesSmartly === 'function') {
             await loadRatesSmartly();
-            if (typeof showNotification === 'function') {
-                showNotification("تم حفظ السعر ومزامنته سحابياً بنجاح", "success");
-            }
-            console.log("✅ تم الحفظ السحابي المباشر والتحديث بنجاح تام");
-        } else {
+        } else if (typeof recalculateActiveShipmentsRates === 'function') {
             recalculateActiveShipmentsRates();
-            console.warn("⚠️ تم الحفظ محلياً لكن استجابة السيرفر لم تكن ناجحة:", postRes?.status);
+        }
+
+        if (typeof renderMerchantPricingTable === 'function') await renderMerchantPricingTable();
+        if (typeof renderCourierPricingTable === 'function') await renderCourierPricingTable();
+
+        if (syncedOk) {
             if (typeof showNotification === 'function') {
-                showNotification("تم الحفظ محلياً، يرجى مراجعة اتصال السيرفر", "warning");
+                showNotification("تم حفظ وتحديث التسعير ومزامنته سحابياً بنجاح", "success");
             }
+        } else if (typeof showNotification === 'function') {
+            showNotification("تم الحفظ محلياً، يرجى مراجعة اتصال السيرفر", "warning");
         }
     } catch (err) {
-        console.error("خطأ أثناء الحفظ السحابي:", err);
+        console.error("خطأ أثناء حفظ التسعير:", err);
         if (typeof showNotification === 'function') {
-            showNotification("حدث خطأ أثناء الحفظ السحابي", "error");
+            showNotification("حدث خطأ أثناء حفظ التسعير", "error");
         }
     } finally {
         setTimeout(() => {
+            isSavingPricingRate = false;
             if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = false;
-            if (submitBtn) submitBtn.disabled = false;
-        }, 500);
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.dataset.saving = '0';
+            }
+        }, 400);
     }
 }
+
 window.handleSavePricingRate = handleSavePricingRate;
 
 
@@ -3273,82 +3333,6 @@ function renderReturnAnalyticsUI(containerId) {
 }
 window.calculateReturnAnalytics = calculateReturnAnalytics;
 window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;    
-
-
-// ==========================================
-// دالة حفظ أسعار الشحنات والعمولات الجديدة (للتجار والمناديب)
-// ==========================================
-let isSavingPricingRate = false;
-
-async function handleSavePricingRate(event) {
-    if (event) event.preventDefault();
-
-    if (isSavingPricingRate) return;
-    isSavingPricingRate = true;
-
-    const submitBtn = (event && event.target && event.target.closest('button, input[type="submit"]'))
-        || document.querySelector('#pricingModal button[type="submit"], #rateModal button[type="submit"], [id*="pricing"] button[type="submit"]');
-
-    if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.dataset.saving = '1';
-    }
-
-    try {
-        const cityInput = document.getElementById('pricingCity') || document.getElementById('rateCity');
-        const regionInput = document.getElementById('pricingRegion') || document.getElementById('rateRegion');
-        const typeInput = document.getElementById('pricingType') || document.getElementById('rateType');
-        const priceInput = document.getElementById('pricingPrice') || document.getElementById('ratePrice');
-
-        const city = cityInput ? cityInput.value.trim() : '';
-        const region = regionInput ? regionInput.value.trim() || 'عام للمحافظة' : 'عام للمحافظة';
-        const shippingType = typeInput ? typeInput.value : 'عادي';
-        const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
-
-        if (!city || price <= 0) {
-            if (typeof showNotification === 'function') {
-                showNotification("يرجى إدخال المحافظة والسعر بشكل صحيح", "error");
-            }
-            return;
-        }
-
-        let data = await getData();
-
-        const newRateItem = {
-            city,
-            region,
-            shippingType,
-            price
-        };
-
-        if (window.currentPricingTarget === 'courier') {
-            if (!data.courierRates) data.courierRates = [];
-            data.courierRates.push(newRateItem);
-        } else {
-            if (!data.rates) data.rates = [];
-            data.rates.push(newRateItem);
-        }
-
-        await saveData(data);
-
-        // إغلاق النافذة وتحديث الجداول فوراً
-        closeMerchantPricingModal();
-        if (typeof renderMerchantPricingTable === 'function') await renderMerchantPricingTable();
-        if (typeof renderCourierPricingTable === 'function') await renderCourierPricingTable();
-
-        if (typeof showNotification === 'function') {
-            showNotification("تم حفظ وتحديث التسعير بنجاح 🚀", "success");
-        }
-    } finally {
-        isSavingPricingRate = false;
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.dataset.saving = '0';
-        }
-    }
-}
-window.handleSavePricingRate = handleSavePricingRate;
-
 
 
 
