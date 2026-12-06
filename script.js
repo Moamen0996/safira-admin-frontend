@@ -5985,11 +5985,9 @@ async function handleSaveTransaction(event) {
 
     showNotification("تم حفظ المعاملة المالية وتحديث الخزينة بنجاح 🚀", "success");
 
-    // حفظ محلياً وتحديث واجهة الخزينة
-    saveData(appData);
-    if (typeof renderTreasury === 'function') renderTreasury();
-    if (typeof renderOverviewStats === 'function') renderOverviewStats();
-
+   saveData(appData);
+if (typeof renderFinancePage === 'function') renderFinancePage();
+if (typeof renderOverviewStats === 'function') renderOverviewStats();
     // إرسال البيانات سحابياً في الخلفية
     try {
         await fetch(`${API_BASE_URL}/transactions`, {
