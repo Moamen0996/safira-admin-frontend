@@ -3341,19 +3341,6 @@ function renderWarehouseReturnsTable(){
   }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
 }
 
-function approveWarehouseReturn(code){
-  var s = (appData.shipments||[]).find(function(x){ return (x.code||x.id)==code; });
-  if(!s) return;
-  s.warehouseApproved = true;
-  s.warehouseApprovedAt = new Date().toISOString();
-  s.warehouseReceivedAt = s.warehouseApprovedAt;
-  s.warehouseApprovedBy = getCurrentUserName ? getCurrentUserName() : 'المخزن';
-  s.status = 'في المخزن';
-  saveDataSafe();
-  renderWarehouseReturns();
-  renderWarehouseReturnsTable();
-}
-
 // ==========================================
 // دالة جدول التوزيع والمخزن (مظبوطة 9 خانات)
 // ==========================================
