@@ -1202,7 +1202,7 @@
     </div>
 </div>
 
-  <!-- 1. الكارت الظاهر داخل صفحة الإعدادات -->
+<!-- 1. الكارت الظاهر داخل صفحة الإعدادات -->
 <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center justify-between gap-4" dir="rtl">
   <div class="space-y-1">
     <div class="flex items-center gap-2">
@@ -1216,7 +1216,7 @@
     </p>
   </div>
 
-  <button type="button" onclick="openStatusRulesModal()"
+  <button type="button" onclick="openStatusRulesModal()" data-allow-rapid="true"
     class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black shrink-0">
     فتح وإدارة القواعد
   </button>
@@ -1226,15 +1226,129 @@
 <div id="statusRulesModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" dir="rtl">
   <div class="bg-white w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 p-6 shadow-xl space-y-6">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h3 class="text-lg font-black text-slate-900">إدارة قواعد الحالات (Status Rules)</h3>
-      <button type="button" onclick="closeStatusRulesModal()"
-        class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
-        إغلاق ✕
-      </button>
+      <div>
+        <h3 class="text-lg font-black text-slate-900">إدارة قواعد الحالات (Status Rules)</h3>
+        <p class="text-xs text-slate-500 mt-0.5">حدد آلية التحصيل، عمولة المندوب، شحن التاجر، المخزن، وخصم التوالف</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="resetStatusRuleForm()" data-allow-rapid="true"
+          class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
+          قاعدة جديدة
+        </button>
+        <button type="button" onclick="closeStatusRulesModal()" data-allow-rapid="true"
+          class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
+          إغلاق ✕
+        </button>
+      </div>
     </div>
 
-    <!-- نفس الفورم بتاع الإضافة والتعديل هنا -->
-    <div id="statusRulesFormHost"></div>
+    <!-- فورم الإضافة والتعديل -->
+    <form id="statusRuleForm" onsubmit="saveStatusRuleFromForm(event)" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <input type="hidden" id="ruleEditIndex" value="-1" />
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">اسم الحالة</label>
+        <input type="text" id="ruleStatusName" required placeholder="مثال: تهرب بعد الوصول"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50" />
+      </div>
+
+      <div class="flex items-end pb-2">
+        <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+          <input type="checkbox" id="ruleAllowCourierSelect" checked class="rounded border-slate-300" />
+          إظهار الحالة للمندوب في القائمة
+        </label>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">آلية التحصيل</label>
+        <select id="ruleCollectionType" onchange="toggleStatusRuleDynamicFields()"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="order_amount">تحصيل مبلغ الأوردر (COD)</option>
+          <option value="shipping_table">حسب جدول الشحن</option>
+          <option value="fixed">تحصيل مبلغ ثابت</option>
+          <option value="zero">0 تحصيل</option>
+          <option value="percentage">تحصيل نسبة مئوية (1% - 100%)</option>
+        </select>
+      </div>
+
+      <div id="ruleFixedAmountBox" class="hidden">
+        <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ الثابت للتحصيل (ج.م)</label>
+        <input type="number" step="0.01" min="0" id="ruleCollectionFixedAmount"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50" />
+      </div>
+
+      <div id="rulePercentageBox" class="hidden md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">النسبة المئوية (1% إلى 100%)</label>
+          <input type="number" min="1" max="100" step="0.5" id="ruleCollectionPercentage" placeholder="من 1 إلى 100"
+            class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">تحسب النسبة من</label>
+          <select id="ruleCollectionBasis" class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+            <option value="order">قيمة الأوردر</option>
+            <option value="shipping">قيمة الشحن</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">عمولة المندوب</label>
+        <select id="ruleCourierCommissionType" class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="table">حسب جدول عمولات المناديب</option>
+          <option value="zero">0 عمولة</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">شحن التاجر</label>
+        <select id="ruleMerchantShippingType" class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="full">خصم الشحن على التاجر</option>
+          <option value="none">إعفاء التاجر من الشحن (0)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">حركة المخزن</label>
+        <select id="ruleWarehouseAction" class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="none">لا يوجد (تسليم / بدون مرتجع)</option>
+          <option value="return_to_warehouse">إدخال مرتجع للمخزن</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">خصم التوالف</label>
+        <select id="ruleDamageTarget" onchange="toggleStatusRuleDynamicFields()"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="none">بدون توالف</option>
+          <option value="courier">خصم توالف على المندوب</option>
+          <option value="merchant">خصم توالف على التاجر</option>
+          <option value="company">خصم توالف على الشركة</option>
+        </select>
+      </div>
+
+      <div id="ruleDamageValueBox" class="hidden">
+        <label class="block text-xs font-bold text-slate-700 mb-1">قيمة التلف</label>
+        <select id="ruleDamageAmountType" onchange="toggleStatusRuleDynamicFields()"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+          <option value="order_amount">قيمة الأوردر كاملة</option>
+          <option value="fixed">مبلغ ثابت (ج.م)</option>
+        </select>
+      </div>
+
+      <div id="ruleDamageFixedBox" class="hidden">
+        <label class="block text-xs font-bold text-slate-700 mb-1">مبلغ التلف الثابت (ج.م)</label>
+        <input type="number" step="0.01" min="0" id="ruleDamageFixedAmount"
+          class="w-full text-sm px-3 py-2 rounded-xl border border-slate-300 bg-slate-50" />
+      </div>
+
+      <div class="md:col-span-3 flex justify-end pt-2">
+        <button type="submit" data-allow-rapid="true"
+          class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black shadow-sm">
+          حفظ القاعدة ومزامنتها
+        </button>
+      </div>
+    </form>
 
     <!-- قائمة القواعد المضافة بشكل كروت/عناصر خفيفة بدل جدول طويل -->
     <div class="space-y-2">
