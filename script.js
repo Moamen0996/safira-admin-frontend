@@ -6535,3 +6535,251 @@ function showLoadingScreen(isLoading) {
         releaseLock(target, customCooldown);
     }, true); // true = Capture phase ليسبق أي onclick آخر
 })();
+
+
+
+window.adminStatusRules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
+
+function loadSavedStatusRules() {
+  try {
+    if (Array.isArray(window.appData?.statusRules) && window.appData.statusRules.length > 0) {
+      window.adminStatusRules = window.appData.statusRules;
+    } else {
+      const saved = JSON.parse(localStorage.getItem("safira_status_rules") || "null");
+      if (Array.isArray(saved)) {
+        window.adminStatusRules = saved;
+      } else {
+        const cachedApp = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
+        if (Array.isArray(cachedApp.statusRules)) {
+          window.adminStatusRules = cachedApp.statusRules;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("تعذر قراءة قواعد الحالات المحفوظة:", err);
+  }
+  refreshStatusRulesCardSummary();
+  renderStatusRulesCards();
+}
+
+function openStatusRulesModal() {
+  document.getElementById("statusRulesModal")?.classList.remove("hidden");
+  toggleStatusRuleDynamicFields();
+  renderStatusRulesCards();
+}
+
+function closeStatusRulesModal() {
+  document.getElementById("statusRulesModal")?.classList.add("hidden");
+}
+
+function refreshStatusRulesCardSummary() {
+  const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
+  const badge = document.getElementById("statusRulesCountBadge");
+  const summary = document.getElementById("statusRulesSummaryText");
+
+  if (badge) {
+    badge.textContent = `${rules.length} قاعدة`;
+  }
+
+  if (summary) {
+    summary.textContent = rules.length
+      ? `الحالات: ${rules.map((r) => r.statusName).filter(Boolean).join(" • ")}`
+      : "تحكم في التحصيل، عمولة المندوب، شحن التاجر، المخزن، والتوالف لكل حالة";
+  }
+}
+
+function toggleStatusRuleDynamicFields() {
+  const cType = document.getElementById("ruleCollectionType")?.value;
+  document.getElementById("ruleFixedAmountBox")?.classList.toggle("hidden", cType !== "fixed");
+  document.getElementById("rulePercentageBox")?.classList.toggle("hidden", cType !== "percentage");
+
+  const dTarget = document.getElementById("ruleDamageTarget")?.value;
+  const dAmountType = document.getElementById("ruleDamageAmountType")?.value;
+  document.getElementById("ruleDamageValueBox")?.classList.toggle("hidden", dTarget === "none");
+  document.getElementById("ruleDamageFixedBox")?.classList.toggle(
+    "hidden",
+    dTarget === "none" || dAmountType !== "fixed"
+  );
+}
+
+function resetStatusRuleForm() {
+  const editIndexEl = document.getElementById("ruleEditIndex");
+  if (editIndexEl) editIndexEl.value = "-1";
+  document.getElementById("statusRuleForm")?.reset();
+  const allowSelectEl = document.getElementById("ruleAllowCourierSelect");
+  if (allowSelectEl) allowSelectEl.checked = true;
+  toggleStatusRuleDynamicFields();
+}
+
+function saveStatusRuleFromForm(e) {
+  if (e && typeof e.preventDefault === "function") e.preventDefault();
+
+  const idx = Number(document.getElementById("ruleEditIndex")?.value ?? -1);
+  const statusName = String(document.getElementById("ruleStatusName")?.value || "").trim();
+  if (!statusName) return;
+
+  const pctRaw = Number(document.getElementById("ruleCollectionPercentage")?.value || 0);
+  const clampedPct = Math.min(100, Math.max(1, pctRaw || 1));
+
+  const ruleObj = {
+    statusName,
+    allowCourierSelect: Boolean(document.getElementById("ruleAllowCourierSelect")?.checked ?? true),
+    enabled: true,
+    collectionType: document.getElementById("ruleCollectionType")?.value || "zero",
+    collectionFixedAmount: Number(document.getElementById("ruleCollectionFixedAmount")?.value || 0),
+    collectionPercentage: clampedPct,
+    collectionBasis: document.getElementById("ruleCollectionBasis")?.value || "order",
+    courierCommissionType: document.getElementById("ruleCourierCommissionType")?.value || "zero",
+    merchantShippingType: document.getElementById("ruleMerchantShippingType")?.value || "none",
+    warehouseAction: document.getElementById("ruleWarehouseAction")?.value || "none",
+    damageTarget: document.getElementById("ruleDamageTarget")?.value || "none",
+    damageAmountType: document.getElementById("ruleDamageAmountType")?.value || "order_amount",
+    damageFixedAmount: Number(document.getElementById("ruleDamageFixedAmount")?.value || 0)
+  };
+
+  if (idx >= 0 && window.adminStatusRules[idx]) {
+    window.adminStatusRules[idx] = ruleObj;
+  } else {
+    window.adminStatusRules.push(ruleObj);
+  }
+
+  renderStatusRulesCards();
+  persistStatusRulesToCloud(window.adminStatusRules);
+  resetStatusRuleForm();
+}
+
+function editStatusRule(idx) {
+  const r = window.adminStatusRules[idx];
+  if (!r) return;
+
+  openStatusRulesModal();
+
+  document.getElementById("ruleEditIndex").value = String(idx);
+  document.getElementById("ruleStatusName").value = r.statusName || "";
+  document.getElementById("ruleAllowCourierSelect").checked = r.allowCourierSelect !== false;
+  document.getElementById("ruleCollectionType").value = r.collectionType || "zero";
+  document.getElementById("ruleCollectionFixedAmount").value = r.collectionFixedAmount ?? 0;
+  document.getElementById("ruleCollectionPercentage").value = r.collectionPercentage ?? 10;
+  document.getElementById("ruleCollectionBasis").value = r.collectionBasis || "order";
+  document.getElementById("ruleCourierCommissionType").value = r.courierCommissionType || "zero";
+  document.getElementById("ruleMerchantShippingType").value = r.merchantShippingType || "none";
+  document.getElementById("ruleWarehouseAction").value = r.warehouseAction || "none";
+  document.getElementById("ruleDamageTarget").value = r.damageTarget || "none";
+  document.getElementById("ruleDamageAmountType").value = r.damageAmountType || "order_amount";
+  document.getElementById("ruleDamageFixedAmount").value = r.damageFixedAmount ?? 0;
+
+  toggleStatusRuleDynamicFields();
+}
+
+function deleteStatusRule(idx) {
+  if (!Array.isArray(window.adminStatusRules) || !window.adminStatusRules[idx]) return;
+  window.adminStatusRules.splice(idx, 1);
+  renderStatusRulesCards();
+  persistStatusRulesToCloud(window.adminStatusRules);
+}
+
+function formatCollectionLabel(r) {
+  if (r.collectionType === "order_amount") return "مبلغ الأوردر";
+  if (r.collectionType === "shipping_table") return "حسب جدول الشحن";
+  if (r.collectionType === "fixed") return `ثابت (${r.collectionFixedAmount || 0} ج.م)`;
+  if (r.collectionType === "percentage") {
+    const basisTxt = r.collectionBasis === "shipping" ? "الشحن" : "الأوردر";
+    return `${r.collectionPercentage || 1}% من ${basisTxt}`;
+  }
+  return "0 تحصيل";
+}
+
+function formatDamageLabel(r) {
+  if (!r.damageTarget || r.damageTarget === "none") return "بدون توالف";
+  const who =
+    r.damageTarget === "courier" ? "المندوب" : r.damageTarget === "merchant" ? "التاجر" : "الشركة";
+  const valTxt =
+    r.damageAmountType === "fixed" ? `${r.damageFixedAmount || 0} ج.م` : "قيمة الأوردر";
+  return `${who} (${valTxt})`;
+}
+
+function renderStatusRulesCards() {
+  const container = document.getElementById("statusRulesCardsList");
+  const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
+
+  refreshStatusRulesCardSummary();
+
+  if (!container) return;
+
+  if (!rules.length) {
+    container.innerHTML = `
+      <div class="col-span-full p-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+        لا توجد قواعد مضافة بعد — أضف أول قاعدة من النموذج بالأعلى
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = rules
+    .map((r, i) => {
+      const collectionText = formatCollectionLabel(r);
+      const damageText = formatDamageLabel(r);
+      const commissionText =
+        r.courierCommissionType === "table" ? "حسب جدول العمولات" : "0 عمولة";
+      const merchantShippingText =
+        r.merchantShippingType === "full" ? "خصم الشحن على التاجر" : "إعفاء (0)";
+      const warehouseText =
+        r.warehouseAction === "return_to_warehouse" ? "مرتجع للمخزن" : "بدون حركة مخزن";
+      const courierVisBadge =
+        r.allowCourierSelect === false
+          ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">مخفية عن المندوب</span>`
+          : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">تظهر للمندوب</span>`;
+
+      return `
+        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-black text-slate-900">${r.statusName || "حالة بدون اسم"}</span>
+              ${courierVisBadge}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="editStatusRule(${i})"
+                class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">
+                تعديل
+              </button>
+              <button type="button" onclick="deleteStatusRule(${i})"
+                class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">
+                حذف
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5 text-xs text-slate-600">
+            <div><span class="font-bold text-slate-800">التحصيل:</span> ${collectionText}</div>
+            <div><span class="font-bold text-slate-800">عمولة المندوب:</span> ${commissionText}</div>
+            <div><span class="font-bold text-slate-800">شحن التاجر:</span> ${merchantShippingText}</div>
+            <div><span class="font-bold text-slate-800">المخزن:</span> ${warehouseText}</div>
+            <div class="col-span-2"><span class="font-bold text-slate-800">التوالف:</span> ${damageText}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function persistStatusRulesToCloud(rules) {
+  try {
+    localStorage.setItem("safira_status_rules", JSON.stringify(rules));
+    window.appData = Object.assign({}, window.appData || {}, { statusRules: rules });
+
+    const apiBase = window.API_BASE || window.BACKEND_URL || "";
+    if (!apiBase) return;
+    await fetch(`${apiBase}/rates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ statusRules: rules })
+    });
+  } catch (err) {
+    console.warn("تعذر حفظ قواعد الحالات سحابياً:", err);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  loadSavedStatusRules();
+  toggleStatusRuleDynamicFields();
+});
