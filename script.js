@@ -3071,33 +3071,45 @@ async function getData() {
 window.getData = getData;
 
 async function saveData(data) {
-  window.appData = data;
-  try { localStorage.setItem('app_shipping_data', JSON.stringify(data)); } catch(e){}
-
-  const apiBase = window.API_URL || window.API_BASE_URL || 'https://safira-logistic.vercel.app/api';
-  try {
-    const res = await fetch(`${apiBase}/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    if (!res.ok) console.error('SYNC FAILED:', res.status);
-    else console.log('SYNC OK - اتحفظ سحابي في main_sync');
-  } catch (e) {
-    console.error('Sync Error:', e);
+  const payload = Object.assign({}, data || {});
+  if (!Array.isArray(payload.statusRules)) {
+    payload.statusRules = Array.isArray(window.appData?.statusRules)
+      ? window.appData.statusRules
+      : [];
   }
 
- try {
-    await fetch(`${apiBase}/rates`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rates: data.rates || [], courierRates: data.courierRates || [] })
+  window.appData = payload;
+  try {
+    localStorage.setItem("app_shipping_data", JSON.stringify(payload));
+  } catch (e) {}
+
+  const apiBase = window.API_URL || window.API_BASE_URL || "https://safira-logistic.vercel.app/api";
+  try {
+    const res = await fetch(`${apiBase}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
     });
-  } catch(e){}
+    if (!res.ok) console.error("SYNC FAILED:", res.status);
+    else console.log("SYNC OK - اتحفظ سحابي في main_sync");
+  } catch (e) {
+    console.error("Sync Error:", e);
+  }
+
+  try {
+    await fetch(`${apiBase}/rates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rates: payload.rates || [],
+        courierRates: payload.courierRates || [],
+        statusRules: payload.statusRules || []
+      })
+    });
+  } catch (e) {}
+
+  window.saveData = saveData;
 }
-window.saveData = saveData;
-
-
 
 // التحكم في تحديد الشحنات
 function handleReturnCheckboxChange(checkbox, shipmentId) {
