@@ -6761,18 +6761,22 @@ function renderStatusRulesCards() {
     })
     .join("");
 }
-
 async function persistStatusRulesToCloud(rules) {
   try {
-    localStorage.setItem("safira_status_rules", JSON.stringify(rules));
-    window.appData = Object.assign({}, window.appData || {}, { statusRules: rules });
+    const safeRules = Array.isArray(rules) ? rules : [];
+    localStorage.setItem("safira_status_rules", JSON.stringify(safeRules));
+    window.appData = Object.assign({}, window.appData || {}, { statusRules: safeRules });
 
     const apiBase = window.API_BASE || window.BACKEND_URL || "";
     if (!apiBase) return;
+
     await fetch(`${apiBase}/rates`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ statusRules: rules })
+      body: JSON.stringify({
+        statusRules: safeRules,
+        allowEmptyStatusRules: safeRules.length === 0
+      })
     });
   } catch (err) {
     console.warn("تعذر حفظ قواعد الحالات سحابياً:", err);
