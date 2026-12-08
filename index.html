@@ -1201,7 +1201,48 @@
         </table>
     </div>
 </div>
-  
+
+  <!-- 1. الكارت الظاهر داخل صفحة الإعدادات -->
+<div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center justify-between gap-4" dir="rtl">
+  <div class="space-y-1">
+    <div class="flex items-center gap-2">
+      <h4 class="text-base font-black text-slate-900">قواعد الحالات الديناميكية</h4>
+      <span id="statusRulesCountBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+        0 قاعدة
+      </span>
+    </div>
+    <p id="statusRulesSummaryText" class="text-xs text-slate-500">
+      تحكم في التحصيل، عمولة المندوب، شحن التاجر، المخزن، والتوالف لكل حالة
+    </p>
+  </div>
+
+  <button type="button" onclick="openStatusRulesModal()"
+    class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black shrink-0">
+    فتح وإدارة القواعد
+  </button>
+</div>
+
+<!-- 2. الكارت/النافذة المنبثقة للإضافة والتعديل -->
+<div id="statusRulesModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" dir="rtl">
+  <div class="bg-white w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 p-6 shadow-xl space-y-6">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h3 class="text-lg font-black text-slate-900">إدارة قواعد الحالات (Status Rules)</h3>
+      <button type="button" onclick="closeStatusRulesModal()"
+        class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
+        إغلاق ✕
+      </button>
+    </div>
+
+    <!-- نفس الفورم بتاع الإضافة والتعديل هنا -->
+    <div id="statusRulesFormHost"></div>
+
+    <!-- قائمة القواعد المضافة بشكل كروت/عناصر خفيفة بدل جدول طويل -->
+    <div class="space-y-2">
+      <div class="text-xs font-black text-slate-700">القواعد الحالية</div>
+      <div id="statusRulesCardsList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+    </div>
+  </div>
+</div>
   
   <!-- قسم سجل المحذوفات الناعمة في الإعدادات -->
     <div class="mt-8 border-t border-slate-200 pt-6">
