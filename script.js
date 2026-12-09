@@ -4558,18 +4558,35 @@ function isReturnStatus(s){
   }
   return false;
 }
-function getWarehouseReturns(){
-  var list = (appData.shipments||[]).filter(function(s){ return isReturnStatus(s) && s.warehouseApproved && !s.assignedToMerchant; });
-  var q = ((document.getElementById('wrSearch')?.value||'').toLowerCase());
-  var mf = document.getElementById('wrMerchantFilter')?.value||'';
-  var cf = document.getElementById('wrCourierFilter')?.value||'';
-  var rf = document.getElementById('wrReasonFilter')?.value||'';
-  if(mf) list = list.filter(function(s){ return s.merchant===mf; });
-  if(cf) list = list.filter(function(s){ return (s.courier||s.courierName||'')===cf; });
-  if(rf) list = list.filter(function(s){ return (s.status||'').includes(rf.replace('مؤجل 7 ايام','مؤجل')); });
-  if(q) list = list.filter(function(s){ return (((s.code||s.id||'')+' '+(s.customer||s.customerName||'')+' '+(s.phone||s.customerPhone||'')+' '+(s.merchant||'')).toLowerCase().includes(q)); });
+
+function getWarehouseReturns() {
+  var list = (appData.shipments || []).filter(function(s) {
+    var hasReturnFlag = Boolean(
+      s.warehouseApproved ||
+      s.returnAssignedToWarehouse ||
+      s.warehouseReturnStatus === "pending" ||
+      s.warehouseReturnStatus === "approved" ||
+      s.warehouseReceived === true
+    );
+    return isReturnStatus(s) && hasReturnFlag && !s.assignedToMerchant;
+  });
+
+  var q = ((document.getElementById('wrSearch')?.value || '')).toLowerCase();
+  var mf = document.getElementById('wrMerchantFilter')?.value || '';
+  var cf = document.getElementById('wrCourierFilter')?.value || '';
+  var rf = document.getElementById('wrReasonFilter')?.value || '';
+
+  if (mf) list = list.filter(function(s) { return s.merchant === mf; });
+  if (cf) list = list.filter(function(s) { return (s.courier || s.courierName || '') === cf; });
+  if (rf) list = list.filter(function(s) { return (s.status || '').includes(rf.replace('مؤجل 7 ايام', 'مؤجل')); });
+  if (q) {
+    list = list.filter(function(s) {
+      return (((s.code || s.id || '') + ' ' + (s.customer || s.customerName || '') + ' ' + (s.phone || s.customerPhone || '') + ' ' + (s.merchant || '')).toLowerCase().includes(q));
+    });
+  }
   return list;
 }
+
 function daysInWarehouse(s){
   var d = new Date(s.warehouseReceivedAt || s.warehouseApprovedAt || s.updatedAt || s.date || s.createdAt);
   return Math.max(0, Math.floor((Date.now()-d.getTime())/(1000*60*60*24)));
