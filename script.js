@@ -6682,27 +6682,6 @@ function showLoadingScreen(isLoading) {
 
 window.adminStatusRules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
 
-function loadSavedStatusRules() {
-  try {
-    if (Array.isArray(window.appData?.statusRules) && window.appData.statusRules.length > 0) {
-      window.adminStatusRules = window.appData.statusRules;
-    } else {
-      const saved = JSON.parse(localStorage.getItem("safira_status_rules") || "null");
-      if (Array.isArray(saved)) {
-        window.adminStatusRules = saved;
-      } else {
-        const cachedApp = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
-        if (Array.isArray(cachedApp.statusRules)) {
-          window.adminStatusRules = cachedApp.statusRules;
-        }
-      }
-    }
-  } catch (err) {
-    console.warn("تعذر قراءة قواعد الحالات المحفوظة:", err);
-  }
-  refreshStatusRulesCardSummary();
-  renderStatusRulesCards();
-}
 
 function openStatusRulesModal() {
   document.getElementById("statusRulesModal")?.classList.remove("hidden");
