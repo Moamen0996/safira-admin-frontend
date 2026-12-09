@@ -4708,6 +4708,71 @@ function openWarehouseShipmentsModal(){
 }
 function closeWarehouseShipmentsModal(){ document.getElementById('warehouseShipmentsModal').classList.add('hidden'); }
 
+
+
+function getWarehouseReturnRuleStatuses() {
+  const store = window.appData || (typeof appData !== "undefined" ? appData : null);
+  const rules = Array.isArray(store?.statusRules) ? store.statusRules : [];
+  const matchedStatuses = new Set();
+
+  rules.forEach(function (rule) {
+    if (!rule || typeof rule !== "object") return;
+    if (rule.enabled === false) return;
+
+    const actionVal = String(rule.warehouseAction || "").trim();
+    const isReturnToWarehouse =
+      actionVal === "return_to_warehouse" ||
+      actionVal.includes("إدخال مرتجع للمخزن");
+
+    if (isReturnToWarehouse) {
+      const statusName = String(rule.statusName || rule.status || rule.name || "").trim();
+      if (statusName) matchedStatuses.add(statusName);
+    }
+  });
+
+  return matchedStatuses;
+}
+
+function getWarehouseReturns() {
+  const store = window.appData || (typeof appData !== "undefined" ? appData : null);
+  const allowedStatuses = getWarehouseReturnRuleStatuses();
+
+  var list = (store?.shipments || []).filter(function (s) {
+    if (!s || s.isDeleted) return false;
+
+    var currentStatus = String(s.status || "").trim();
+    var matchesRuleStatus = allowedStatuses.has(currentStatus);
+
+    var hasReturnFlag = Boolean(
+      s.warehouseApproved ||
+      s.returnAssignedToWarehouse ||
+      s.warehouseReturnStatus === "pending" ||
+      s.warehouseReturnStatus === "pending_admin_approval" ||
+      s.warehouseReturnStatus === "approved" ||
+      s.warehouseReceived === true
+    );
+
+    return matchesRuleStatus && hasReturnFlag && !s.assignedToMerchant;
+  });
+
+  var q = ((document.getElementById("wrSearch")?.value || "")).toLowerCase();
+  var mf = document.getElementById("wrMerchantFilter")?.value || "";
+  var cf = document.getElementById("wrCourierFilter")?.value || "";
+  var rf = document.getElementById("wrReasonFilter")?.value || "";
+
+  if (mf) list = list.filter(function (s) { return s.merchant === mf; });
+  if (cf) list = list.filter(function (s) { return (s.courier || s.courierName || "") === cf; });
+  if (rf) list = list.filter(function (s) { return (s.status || "").includes(rf.replace("مؤجل 7 ايام", "مؤجل")); });
+  if (q) {
+    list = list.filter(function (s) {
+      return (((s.code || s.id || "") + " " + (s.customer || s.customerName || "") + " " + (s.phone || s.customerPhone || "") + " " + (s.merchant || "")).toLowerCase().includes(q));
+    });
+  }
+  return list;
+}
+
+
+
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
@@ -6817,3 +6882,8 @@ document.addEventListener("DOMContentLoaded", () => {
   loadSavedStatusRules();
   toggleStatusRuleDynamicFields();
 });
+
+
+
+
+
