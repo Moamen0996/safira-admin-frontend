@@ -3488,6 +3488,26 @@ if (typeof formatDateTime !== "function") {
   }
 }
 
+function refreshDistributionAndWarehouseUI() {
+    const masterCb = document.getElementById('selectAllShipments');
+    if (masterCb) masterCb.checked = false;
+
+    if (typeof renderLogisticDistributionTable === 'function') {
+        renderLogisticDistributionTable();
+    }
+    if (typeof renderWarehouseTables === 'function') {
+        renderWarehouseTables();
+    }
+    if (typeof renderWarehouseReturnsTable === 'function') {
+        renderWarehouseReturnsTable();
+    }
+    if (typeof renderWarehouseReturns === 'function') {
+        renderWarehouseReturns();
+    }
+    if (typeof updateSelectionStats === 'function') {
+        updateSelectionStats();
+    }
+}
 
 // ==========================================
 // دالة جدول التوزيع والمخزن (مظبوطة 9 خانات)
