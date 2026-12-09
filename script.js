@@ -7000,4 +7000,206 @@ function loadSavedStatusRules() {
 
 
 
+(function attachGlobalAppSyncAndRenderEngine() {
+  if (window.__safiraGlobalSyncEngineInstalled) return;
+  window.__safiraGlobalSyncEngineInstalled = true;
 
+  let isRenderingAll = false;
+  let pendingRenderTimer = null;
+  let queuedAfterRender = false;
+
+  // كل دوال العرض والواجهة المستخرجة من script.js (تُنفّذ بأمان حسب وجودها وحالة التبويب/العناصر)
+  const GLOBAL_REFRESH_CANDIDATES = [
+    // التبويبات والصلاحيات والنظرة العامة
+    "renderTabs",
+    "renderStaffUsersTable",
+    "renderOverviewStats",
+    "renderChart",
+
+    // الشحنات والتوزيع والمخزن والمرتجعات
+    "renderShipmentsTable",
+    "renderLogisticDistributionTable",
+    "renderWarehouseTables",
+    "renderPendingApproval",
+    "renderWarehouseReturnsTable",
+    "renderWarehouseReturns",
+    "updateSelectionStats",
+    "updateSelectedWarehouseTotals",
+    "renderReturnAnalyticsUI",
+    "updateReturnSummary",
+
+    // التجار والمناديب والعملاء
+    "renderMerchantsSection",
+    "loadMerchantsTable",
+    "renderCouriersSection",
+    "loadCouriersTable",
+    "renderCustomersList",
+
+    // المالية والخزينة وقواعد الحالات والأرشيف
+    "renderCourierFinancialTables",
+    "renderFinancePage",
+    "refreshStatusRulesCardSummary",
+    "renderStatusRulesCards",
+    "renderSoftDeleteData"
+  ];
+
+  // دوال تحتاج تمرير اسم الحاوية أو معاملات افتراضية عند الاستدعاء العام
+  function runSpecialUIHelpers() {
+    if (typeof window.filterShipmentsTable === "function") {
+      try {
+        // يُنفّذ فقط إذا كان هناك نص بحث أو تاريخ مفلتر نشط
+        const hasSearch = Boolean(document.getElementById("shipmentSearchInput")?.value?.trim());
+        const hasFrom = Boolean(document.getElementById("filterDateFrom")?.value);
+        const hasTo = Boolean(document.getElementById("filterDateTo")?.value);
+        if (hasSearch || hasFrom || hasTo) {
+          window.filterShipmentsTable();
+        }
+      } catch (err) {
+        console.warn("[GlobalSync] Skipped filterShipmentsTable:", err?.message || err);
+      }
+    }
+
+    if (typeof window.filterWarehouseShipments === "function") {
+      try {
+        const hasWhSearch = Boolean(document.getElementById("warehouseSearchInput")?.value?.trim());
+        if (hasWhSearch) {
+          window.filterWarehouseShipments();
+        }
+      } catch (err) {
+        console.warn("[GlobalSync] Skipped filterWarehouseShipments:", err?.message || err);
+      }
+    }
+
+    if (typeof window.filterSelectedMerchantData === "function" && window.currentSelectedMerchantId) {
+      try {
+        window.filterSelectedMerchantData();
+      } catch (err) {
+        console.warn("[GlobalSync] Skipped filterSelectedMerchantData:", err?.message || err);
+      }
+    }
+
+    if (typeof window.filterSelectedCourierData === "function" && window.currentSelectedCourierId) {
+      try {
+        window.filterSelectedCourierData();
+      } catch (err) {
+        console.warn("[GlobalSync] Skipped filterSelectedCourierData:", err?.message || err);
+      }
+    }
+
+    if (typeof window.renderReturnAnalyticsUI === "function") {
+      try {
+        const analyticsContainer = document.getElementById("returnAnalyticsContainer") || document.getElementById("returnAnalyticsUI");
+        if (analyticsContainer) {
+          window.renderReturnAnalyticsUI(analyticsContainer.id);
+        }
+      } catch (err) {
+        console.warn("[GlobalSync] Skipped renderReturnAnalyticsUI:", err?.message || err);
+      }
+    }
+  }
+
+  function executeGlobalUIUpdate() {
+    if (isRenderingAll) {
+      queuedAfterRender = true;
+      return;
+    }
+    isRenderingAll = true;
+    queuedAfterRender = false;
+
+    const runBatch = () => {
+      try {
+        const executed = new Set();
+
+        for (const fnName of GLOBAL_REFRESH_CANDIDATES) {
+          const fn = window[fnName];
+          if (typeof fn === "function" && !fn.__isGlobalSyncWrapper && !executed.has(fnName)) {
+            executed.add(fnName);
+            try {
+              fn();
+            } catch (err) {
+              console.warn(`[GlobalSync] Skipped error in ${fnName}:`, err?.message || err);
+            }
+          }
+        }
+
+        runSpecialUIHelpers();
+      } finally {
+        isRenderingAll = false;
+        if (queuedAfterRender) {
+          queuedAfterRender = false;
+          scheduleGlobalUIUpdate(80);
+        }
+      }
+    };
+
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(runBatch);
+    } else {
+      runBatch();
+    }
+  }
+
+  function scheduleGlobalUIUpdate(delay = 60) {
+    if (pendingRenderTimer) {
+      clearTimeout(pendingRenderTimer);
+    }
+    pendingRenderTimer = setTimeout(() => {
+      pendingRenderTimer = null;
+      executeGlobalUIUpdate();
+    }, delay);
+  }
+
+  // إتاحة التحديث العام من أي مكان في التطبيق
+  window.scheduleGlobalUIUpdate = scheduleGlobalUIUpdate;
+  window.executeGlobalUIUpdate = executeGlobalUIUpdate;
+
+  // ربط refreshDistributionAndWarehouseUI لتمرّ عبر الجدولة العامة الموحّدة
+  if (typeof window.refreshDistributionAndWarehouseUI === "function" && !window.refreshDistributionAndWarehouseUI.__globalWrapped) {
+    const origRefresh = window.refreshDistributionAndWarehouseUI;
+    const wrappedRefresh = function (...args) {
+      const res = origRefresh.apply(this, args);
+      scheduleGlobalUIUpdate(40);
+      return res;
+    };
+    wrappedRefresh.__globalWrapped = true;
+    wrappedRefresh.__isGlobalSyncWrapper = true;
+    window.refreshDistributionAndWarehouseUI = wrappedRefresh;
+  }
+
+  // ربط تبديل التبويبات لتحديث واجهة التبويب النشط بسلاسة
+  if (typeof window.switchTab === "function" && !window.switchTab.__globalWrapped) {
+    const origSwitchTab = window.switchTab;
+    const wrappedSwitchTab = function (...args) {
+      const result = origSwitchTab.apply(this, args);
+      scheduleGlobalUIUpdate(40);
+      return result;
+    };
+    wrappedSwitchTab.__globalWrapped = true;
+    wrappedSwitchTab.__isGlobalSyncWrapper = true;
+    window.switchTab = wrappedSwitchTab;
+  }
+
+  // التقاط إتمام المزامنة السحابية لتحديث واجهة التطبيق بالكامل مرة واحدة مجمّعة
+  if (!console.log.__globalSyncWrapped) {
+    const origConsoleLog = console.log;
+    const wrappedConsoleLog = function (...args) {
+      origConsoleLog.apply(this, args);
+      if (!isRenderingAll) {
+        const text = args.map(a => String(a ?? "")).join(" ");
+        if (text.includes("SYNC OK")) {
+          scheduleGlobalUIUpdate(70);
+        }
+      }
+    };
+    wrappedConsoleLog.__globalSyncWrapped = true;
+    wrappedConsoleLog.__isGlobalSyncWrapper = true;
+    console.log = wrappedConsoleLog;
+  }
+
+  // تشغيل أولي بعد اكتمال تحميل الصفحة
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => scheduleGlobalUIUpdate(120), { once: true });
+  } else {
+    scheduleGlobalUIUpdate(120);
+  }
+})();
