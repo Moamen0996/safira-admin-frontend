@@ -3472,6 +3472,23 @@ function renderWarehouseReturnsTable(){
   }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
 }
 
+
+if (typeof formatDateTime !== "function") {
+  function formatDateTime(val) {
+    if (!val) return "-";
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val);
+    return d.toLocaleString("ar-EG", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+}
+
+
 // ==========================================
 // دالة جدول التوزيع والمخزن (مظبوطة 9 خانات)
 // ==========================================
