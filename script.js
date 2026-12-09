@@ -6904,15 +6904,31 @@ function renderStatusRulesCards() {
     .join("");
 }
 async function persistStatusRulesToCloud(rules) {
+  const safeRules = Array.isArray(rules) ? rules : [];
+  window.appData = Object.assign({}, window.appData || {}, { statusRules: safeRules });
+  window.adminStatusRules = safeRules;
+
   try {
-    const safeRules = Array.isArray(rules) ? rules : [];
     localStorage.setItem("safira_status_rules", JSON.stringify(safeRules));
-    window.appData = Object.assign({}, window.appData || {}, { statusRules: safeRules });
+  } catch (e) {}
 
-    const apiBase = window.API_BASE || window.BACKEND_URL || "";
-    if (!apiBase) return;
+  try {
+    const cachedLocal = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
+    localStorage.setItem("app_shipping_data", JSON.stringify({
+      ...cachedLocal,
+      ...window.appData,
+      statusRules: safeRules
+    }));
+  } catch (e) {}
 
-    await fetch(`${apiBase}/rates`, {
+  try {
+    const apiBase = typeof API_BASE_URL !== "undefined"
+      ? String(API_BASE_URL).replace(/\/+$/, "")
+      : (window.API_BASE || window.BACKEND_URL || "/api");
+    const cleanBase = String(apiBase).replace(/\/+$/, "");
+    const endpoint = cleanBase.endsWith("/api") ? `${cleanBase}/rates` : `${cleanBase}/api/rates`;
+
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -6920,16 +6936,48 @@ async function persistStatusRulesToCloud(rules) {
         allowEmptyStatusRules: safeRules.length === 0
       })
     });
+
+    if (!res.ok) {
+      console.warn("تعذر حفظ قواعد الحالات سحابياً - حالة الاستجابة:", res.status);
+    }
   } catch (err) {
     console.warn("تعذر حفظ قواعد الحالات سحابياً:", err);
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  loadSavedStatusRules();
-  toggleStatusRuleDynamicFields();
-});
+function loadSavedStatusRules() {
+  try {
+    let resolvedRules = null;
 
+    if (Array.isArray(window.appData?.statusRules) && window.appData.statusRules.length > 0) {
+      resolvedRules = window.appData.statusRules;
+    } else {
+      const saved = JSON.parse(localStorage.getItem("safira_status_rules") || "null");
+      if (Array.isArray(saved) && saved.length > 0) {
+        resolvedRules = saved;
+      } else {
+        const cachedApp = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
+        if (Array.isArray(cachedApp.statusRules) && cachedApp.statusRules.length > 0) {
+          resolvedRules = cachedApp.statusRules;
+        }
+      }
+    }
+
+    if (Array.isArray(resolvedRules)) {
+      window.adminStatusRules = resolvedRules;
+      window.appData = Object.assign({}, window.appData || {}, { statusRules: resolvedRules });
+    }
+  } catch (err) {
+    console.warn("تعذر قراءة قواعد الحالات المحفوظة:", err);
+  }
+
+  if (typeof refreshStatusRulesCardSummary === "function") {
+    refreshStatusRulesCardSummary();
+  }
+  if (typeof renderStatusRulesCards === "function") {
+    renderStatusRulesCards();
+  }
+}
 
 
 
