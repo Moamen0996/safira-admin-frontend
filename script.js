@@ -1522,6 +1522,8 @@ function normalizeArabicLocationText(val) {
         .trim();
 }
 
+
+
 async function loadRatesSmartly() {
     window.appData = window.appData || {};
 
@@ -1544,8 +1546,15 @@ async function loadRatesSmartly() {
             ? cachedLocal.courierRates
             : (Array.isArray(window.appData.courierPricing) ? window.appData.courierPricing : []));
 
+    const fallbackStatusRules = Array.isArray(window.appData.statusRules) && window.appData.statusRules.length
+        ? window.appData.statusRules
+        : (Array.isArray(cachedLocal.statusRules) && cachedLocal.statusRules.length
+            ? cachedLocal.statusRules
+            : (Array.isArray(window.adminStatusRules) ? window.adminStatusRules : []));
+
     let finalRates = fallbackRates;
     let finalCourierRates = fallbackCourierRates;
+    let finalStatusRules = fallbackStatusRules;
 
     try {
         const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
@@ -1557,9 +1566,11 @@ async function loadRatesSmartly() {
         const data = await response.json();
         const serverRates = Array.isArray(data?.rates) ? data.rates : (Array.isArray(data?.data?.rates) ? data.data.rates : null);
         const serverCourierRates = Array.isArray(data?.courierRates) ? data.courierRates : (Array.isArray(data?.data?.courierRates) ? data.data.courierRates : null);
+        const serverStatusRules = Array.isArray(data?.statusRules) ? data.statusRules : (Array.isArray(data?.data?.statusRules) ? data.data.statusRules : null);
 
         finalRates = (serverRates && serverRates.length > 0) ? serverRates : fallbackRates;
         finalCourierRates = (serverCourierRates && serverCourierRates.length > 0) ? serverCourierRates : fallbackCourierRates;
+        finalStatusRules = (serverStatusRules && serverStatusRules.length > 0) ? serverStatusRules : fallbackStatusRules;
 
         console.log("تم تحميل وعرض الأسعار والعمولات بنجاح سحابياً");
     } catch (error) {
@@ -1568,6 +1579,8 @@ async function loadRatesSmartly() {
 
     window.appData.rates = finalRates;
     window.appData.courierRates = finalCourierRates;
+    window.appData.statusRules = finalStatusRules;
+    window.adminStatusRules = finalStatusRules;
     window._cachedShippingRates = finalRates;
     window._cachedCourierRates = finalCourierRates;
 
@@ -1576,7 +1589,8 @@ async function loadRatesSmartly() {
             ...cachedLocal,
             ...window.appData,
             rates: finalRates,
-            courierRates: finalCourierRates
+            courierRates: finalCourierRates,
+            statusRules: finalStatusRules
         }));
     } catch (lsErr) {}
 
@@ -1593,6 +1607,8 @@ async function loadRatesSmartly() {
         renderShipmentsTable();
     }
 }
+
+
 async function persistRatesToCloud(nextRates, nextCourierRates) {
     const safeRates = Array.isArray(nextRates) ? nextRates : [];
     const safeCourierRates = Array.isArray(nextCourierRates) ? nextCourierRates : [];
