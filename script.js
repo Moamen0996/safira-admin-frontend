@@ -1512,59 +1512,156 @@ function genericTableFilter(searchInputId, dateFromId, dateToId, data, fields, r
   renderCallback(filtered);
 }
 
-function filterShipmentsTable() {
-  genericTableFilter(
-    'shipmentSearchInput',
-    'filterDateFrom',
-    'filterDateTo',
-    appData.shipments,
-    // هنا التعديل المهم: merchant.name مش merchant لوحدها
-    ['id', 'trackingNumber', 'merchant.name', 'merchant.username', 'governorate', 'address', 'recipientName', 'addedBy'],
-    renderShipmentsTableData
-  );
+
+// ==========================================
+// أدوات مساعدة للبحث، التدقيق، وسجل حركة الشحنة
+// ==========================================
+function getNestedFieldValue(obj, path) {
+    if (!obj || typeof obj !== 'object' || !path) return '';
+    const parts = path.split('.');
+    let current = obj;
+    for (let i = 0; i < parts.length; i++) {
+        if (current === null || current === undefined) return '';
+        current = current[parts[i]];
+    }
+    return current === null || current === undefined ? '' : current;
 }
 
-
-
 function attachAuditMetadata(obj) {
-    obj.addedBy = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.name || currentUser.username || 'مؤمن') : 'مدير النظام';
+    if (!obj || typeof obj !== 'object') return obj;
+    const activeUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    obj.addedBy = activeUser ? (activeUser.name || activeUser.username || 'مؤمن') : 'مدير النظام';
     obj.createdAt = new Date().toISOString();
     return obj;
 }
 
+function appendShipmentLifecycleEvent(shipment, eventName, actorName, extraMeta = {}) {
+    if (!shipment || typeof shipment !== 'object') return;
+    if (!Array.isArray(shipment.lifecycleHistory)) {
+        shipment.lifecycleHistory = [];
+    }
+    shipment.lifecycleHistory.push({
+        stage: eventName,
+        status: shipment.status || '',
+        actor: actorName || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'system'),
+        at: new Date().toISOString(),
+        ...extraMeta
+    });
+}
+
+// ==========================================
+// فلترة وإعادة ضبط جدول الشحنات والمحافظات
+// ==========================================
+function filterShipmentsTable() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    let shipments = Array.isArray(store.shipments) ? [...store.shipments] : [];
+
+    const activeUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (activeUser && activeUser.role === 'merchant') {
+        shipments = shipments.filter(s => {
+            const mName = s.merchant?.name || s.merchant?.username || s.merchant || s.merchantName || '';
+            return mName === activeUser.name;
+        });
+    }
+
+    const searchInput = document.getElementById('shipmentSearchInput');
+    const dateFromEl = document.getElementById('filterDateFrom');
+    const dateToEl = document.getElementById('filterDateTo');
+
+    const query = (searchInput && typeof searchInput.value === 'string')
+        ? searchInput.value.trim().toLowerCase()
+        : '';
+    const dateFrom = (dateFromEl && dateFromEl.value) ? dateFromEl.value : '';
+    const dateTo = (dateToEl && dateToEl.value) ? dateToEl.value : '';
+
+    const searchFields = [
+        'id',
+        'code',
+        'trackingNumber',
+        'merchant',
+        'merchant.name',
+        'merchant.username',
+        'merchantName',
+        'city',
+        'governorate',
+        'region',
+        'address',
+        'customer',
+        'recipientName',
+        'customerName',
+        'phone',
+        'customerPhone',
+        'addedBy',
+        'status'
+    ];
+
+    const filtered = shipments.filter(item => {
+        if (!item || typeof item !== 'object') return false;
+
+        let matchQuery = true;
+        if (query) {
+            matchQuery = searchFields.some(field => {
+                const val = getNestedFieldValue(item, field);
+                return String(val).toLowerCase().includes(query);
+            });
+        }
+
+        let matchDate = true;
+        const itemDate = String(item.date || item.createdAt || '').slice(0, 10);
+        if (dateFrom && (!itemDate || itemDate < dateFrom)) matchDate = false;
+        if (dateTo && (!itemDate || itemDate > dateTo)) matchDate = false;
+
+        return matchQuery && matchDate;
+    });
+
+    if (typeof renderShipmentsTableData === 'function') {
+        renderShipmentsTableData(filtered);
+    }
+}
+
 function resetShipmentFilters() {
-    document.getElementById('shipmentSearchInput').value = '';
-    document.getElementById('filterDateFrom').value = '';
-    document.getElementById('filterDateTo').value = '';
-    renderShipmentsTable();
+    const searchEl = document.getElementById('shipmentSearchInput');
+    const dateFromEl = document.getElementById('filterDateFrom');
+    const dateToEl = document.getElementById('filterDateTo');
+
+    if (searchEl) searchEl.value = '';
+    if (dateFromEl) dateFromEl.value = '';
+    if (dateToEl) dateToEl.value = '';
+
+    if (typeof selectedGovernorateFilter !== 'undefined') {
+        selectedGovernorateFilter = null;
+    } else {
+        window.selectedGovernorateFilter = null;
+    }
+
+    if (typeof renderShipmentsTable === 'function') {
+        renderShipmentsTable();
+    }
 }
 
 function filterByGovernorate(gov) {
-    selectedGovernorateFilter = gov;
-    renderShipmentsTable();
+    if (typeof selectedGovernorateFilter !== 'undefined') {
+        selectedGovernorateFilter = gov || null;
+    } else {
+        window.selectedGovernorateFilter = gov || null;
+    }
+
+    if (typeof renderShipmentsTable === 'function') {
+        renderShipmentsTable();
+    }
 }
 
 function resetGovernorateFilter() {
-    selectedGovernorateFilter = null;
-    renderShipmentsTable();
+    filterByGovernorate(null);
 }
 
-function appendShipmentLifecycleEvent(shipment, eventName, actorName, extraMeta = {}) {
-  if (!shipment || typeof shipment !== 'object') return;
-  if (!Array.isArray(shipment.lifecycleHistory)) {
-    shipment.lifecycleHistory = [];
-  }
-  shipment.lifecycleHistory.push({
-    stage: eventName,
-    status: shipment.status || '',
-    actor: actorName || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'system'),
-    at: new Date().toISOString(),
-    ...extraMeta
-  });
-}
-
-
-
+window.getNestedFieldValue = getNestedFieldValue;
+window.attachAuditMetadata = attachAuditMetadata;
+window.appendShipmentLifecycleEvent = appendShipmentLifecycleEvent;
+window.filterShipmentsTable = filterShipmentsTable;
+window.resetShipmentFilters = resetShipmentFilters;
+window.filterByGovernorate = filterByGovernorate;
+window.resetGovernorateFilter = resetGovernorateFilter;
 // 1) إسناد الشحنة المرتجعة من المندوب إلى المخزن (بانتظار الاعتماد)
 function markReturnAssignedToWarehouse(shipment, receiverName = '') {
   if (!shipment) return;
