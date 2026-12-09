@@ -322,133 +322,6 @@ function initDashboard() {
 }
 
 // ==========================================
-// 4. التبويبات والعرض والإحصائيات (الكود الآمن والمصحح)
-// ==========================================
-function renderTabs() {
-    const container = document.getElementById('navigationTabsContainer');
-    if (!container) return;
-
-    let rawUsername = (currentUser && currentUser.username) ? String(currentUser.username).toLowerCase().trim() : '';
-    let username = (rawUsername === 'believer') ? 'moamen' : rawUsername;
-
-    let role = (currentUser && currentUser.role) ? currentUser.role.toLowerCase().trim() : '';
-    
-    // السماح للأيرن أو الأدوار الإدارية المعروفة فقط
-    if (username === 'moamen' || role === 'admin' || role === 'مؤمن' || role === 'owner') {
-        role = 'owner';
-    }
-
-    let tabs = [];
-    switch(role) {
-        case 'owner':
-            tabs = [
-                { id: 'overview', name: 'نظرة عامة', icon: 'fa-chart-pie' },
-                { id: 'shipments', name: 'إدارة الشحنات', icon: 'fa-boxes-stacked' },
-                { id: 'warehouse', name: 'المخزن والمرتجعات', icon: 'fa-warehouse' },
-                { id: 'customers', name: 'خدمة العملاء والشات', icon: 'fa-headset' },
-                { id: 'merchants', name: 'إدارة التجار', icon: 'fa-store' },
-                { id: 'couriers', name: 'المناديب الميدانيون', icon: 'fa-motorcycle' },
-                { id: 'finance', name: 'الخزينة والمصروفات', icon: 'fa-wallet' },
-                { id: 'settings', name: 'إعدادات النظام', icon: 'fa-gear' }
-            ];
-            break;
-
-        case 'manager': 
-            tabs = [
-                { id: 'overview', name: 'نظرة عامة', icon: 'fa-chart-pie' },
-                { id: 'shipments', name: 'إدارة الشحنات', icon: 'fa-boxes-stacked' },
-                { id: 'warehouse', name: 'المخزن والمرتجعات', icon: 'fa-warehouse' },
-                { id: 'customers', name: 'خدمة العملاء والشات', icon: 'fa-headset' },
-                { id: 'merchants', name: 'إدارة التجار', icon: 'fa-store' },
-                { id: 'couriers', name: 'المناديب الميدانيون', icon: 'fa-motorcycle' },
-                { id: 'finance', name: 'الخزينة والمصروفات', icon: 'fa-wallet' }
-            ];
-            break;
-
-        case 'accountant': 
-            tabs = [
-                { id: 'overview', name: 'نظرة عامة', icon: 'fa-chart-pie' },
-                { id: 'finance', name: 'الخزينة والمصروفات', icon: 'fa-wallet' }
-            ];
-            break;
-
-        case 'warehouse': 
-            tabs = [
-                { id: 'shipments', name: 'إدارة الشحنات', icon: 'fa-boxes-stacked' },
-                { id: 'warehouse', name: 'المخزن والمرتجعات', icon: 'fa-warehouse' }
-            ];
-            break;
-
-        case 'customer_service': 
-            tabs = [
-                { id: 'shipments', name: 'إدارة الشحنات', icon: 'fa-boxes-stacked' },
-                { id: 'customers', name: 'خدمة العملاء والشات', icon: 'fa-headset' }
-            ];
-            break;
-
-        default: 
-            tabs = [];
-            break;
-    }
-
-    if (tabs.length === 0) {
-        container.innerHTML = `<div class="p-4 text-rose-600 font-bold text-center">غير مصرح لك بالدخول أو أن جلسة المستخدم انتهت. يرجى تسجيل الدخول.</div>`;
-        return;
-    }
-
-    if (!currentTab || !tabs.some(t => t.id === currentTab)) {
-        currentTab = tabs[0].id;
-    }
-
-    // توليد الأزرار مع تمرير `this` تلقائياً لتفعيل اللون الأخضر
-    container.innerHTML = tabs.map(t => `
-        <button type="button" onclick="switchTab('${t.id}', this)" class="tab-btn px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${currentTab === t.id ? 'bg-emerald-600 text-white shadow-md' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'}">
-            <i class="fa-solid ${t.icon}"></i> ${t.name}
-        </button>
-    `).join('');
-
-    // إخفاء كافة الأقسام أولاً
-    document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
-    
-    // إظهار القسم النشط المطابق للـ ID في الـ HTML مباشرة (بدون بادئة content-)
-    const activeEl = document.getElementById(currentTab);
-    if (activeEl) {
-        activeEl.classList.remove('hidden');
-    }
-}
-
-function switchTab(tabId, clickedButton) {
-    currentTab = tabId;
-
-    // 1. إخفاء جميع أقسام المحتوى
-    document.querySelectorAll('.tab-content').forEach(section => {
-        section.classList.add('hidden');
-    });
-
-    // 2. إظهار القسم المستهدف فقط
-    const targetSection = document.getElementById(tabId);
-    if (targetSection) {
-        targetSection.classList.remove('hidden');
-    }
-
-    // 3. إزالة اللون الأخضر من جميع أزرار التبويبات وإرجاع اللون العادي
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.classList.remove('bg-emerald-600', 'text-white', 'shadow-md');
-        btn.classList.add('bg-white', 'text-slate-700', 'border', 'border-slate-200');
-    });
-
-    // 4. تطبيق اللون الأخضر حصرياً على الزر الذي تم النقر عليه
-    if (clickedButton) {
-        clickedButton.classList.remove('bg-white', 'text-slate-700', 'border', 'border-slate-200', 'hover:bg-slate-100');
-        clickedButton.classList.add('bg-emerald-600', 'text-white', 'shadow-md');
-    }
-}
-
-window.switchTab = switchTab;
-window.renderTabs = renderTabs;
-
-
-// ==========================================
 // إدارة المستخدمين والصلاحيات الدقيقة
 // ==========================================
 const ALL_SYSTEM_TABS = [
@@ -485,6 +358,269 @@ const ROLE_PERMISSION_PRESETS = {
     }
 };
 
+// ==========================================
+// تسجيل دخول صارم (سيرفر معتمد أو مستخدم مسجّل ومفعّل فقط)
+// ==========================================
+async function handleLogin(event) {
+    if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+    }
+
+    const uInputEl = document.getElementById('loginUser');
+    const pInputEl = document.getElementById('loginPass');
+    const u = uInputEl && typeof uInputEl.value === 'string' ? uInputEl.value.trim() : '';
+    const p = pInputEl && typeof pInputEl.value === 'string' ? pInputEl.value.trim() : '';
+
+    if (!u || !p) {
+        if (typeof showNotification === 'function') {
+            showNotification('يرجى إدخال اسم المستخدم وكلمة المرور', 'error');
+        }
+        return;
+    }
+
+    const activateSession = (userObj) => {
+        if (typeof currentUser !== 'undefined') {
+            currentUser = userObj;
+        } else {
+            window.currentUser = userObj;
+        }
+        sessionStorage.setItem('safira_current_user', JSON.stringify(userObj));
+        document.getElementById('loginOverlay')?.classList.add('hidden');
+        document.getElementById('mainDashboard')?.classList.remove('hidden');
+        if (typeof initDashboardWithRoleDetails === 'function') {
+            initDashboardWithRoleDetails();
+        }
+    };
+
+    // 1. التحقق من مستخدم مسجّل ومفعّل في جدول الإدارة
+    const staffList = (typeof getStaffUsersList === 'function') ? getStaffUsersList() : [];
+    const matchedStaff = Array.isArray(staffList)
+        ? staffList.find(s =>
+            s &&
+            String(s.username || '').trim().toLowerCase() === u.toLowerCase() &&
+            String(s.password || '') === p
+        )
+        : null;
+
+    if (matchedStaff) {
+        if (matchedStaff.active === false) {
+            if (typeof showNotification === 'function') {
+                showNotification('هذا الحساب موقوف حالياً', 'error');
+            }
+            return;
+        }
+
+        const staffUser = {
+            ...matchedStaff,
+            name: matchedStaff.name || matchedStaff.username,
+            username: matchedStaff.username,
+            allowedTabs: Array.isArray(matchedStaff.allowedTabs) ? matchedStaff.allowedTabs : [],
+            permissions: (matchedStaff.permissions && typeof matchedStaff.permissions === 'object')
+                ? matchedStaff.permissions
+                : {}
+        };
+        delete staffUser.password;
+
+        activateSession(staffUser);
+        if (typeof showNotification === 'function') {
+            showNotification(`مرحباً بك ${staffUser.name}`, 'success');
+        }
+        return;
+    }
+
+    // 2. التحقق الحقيقي عبر السيرفر فقط
+    const baseUrl = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? String(API_BASE_URL).replace(/\/+$/, '')
+        : '';
+
+    try {
+        const res = await fetch(`${baseUrl}/admin-login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u, password: p })
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+            throw new Error('استجابة غير صالحة من السيرفر');
+        }
+
+        const data = await res.json();
+        const serverUser = data.user || data.admin || data.staff || data.data || null;
+        const isAuthenticated = Boolean(
+            res.ok &&
+            data &&
+            data.success !== false &&
+            (data.token || serverUser || data.username || data.userName || data.id || data._id)
+        );
+
+        if (!isAuthenticated) {
+            if (typeof showNotification === 'function') {
+                showNotification((data && data.message) || 'بيانات الدخول غير صحيحة', 'error');
+            }
+            return;
+        }
+
+        const mergedUser = (serverUser && typeof serverUser === 'object')
+            ? { ...serverUser }
+            : { ...(typeof data === 'object' ? data : {}) };
+
+        if (mergedUser.active === false) {
+            if (typeof showNotification === 'function') {
+                showNotification('هذا الحساب موقوف حالياً', 'error');
+            }
+            return;
+        }
+
+        mergedUser.username = mergedUser.username || mergedUser.userName || u;
+        mergedUser.name = mergedUser.name || mergedUser.fullName || mergedUser.username;
+        if (data.token && !mergedUser.token) mergedUser.token = data.token;
+        if (Array.isArray(data.allowedTabs) && !Array.isArray(mergedUser.allowedTabs)) {
+            mergedUser.allowedTabs = data.allowedTabs;
+        }
+        if (data.permissions && typeof data.permissions === 'object' && !mergedUser.permissions) {
+            mergedUser.permissions = data.permissions;
+        }
+        delete mergedUser.password;
+
+        activateSession(mergedUser);
+        if (typeof loadCloudData === 'function') {
+            await loadCloudData();
+        }
+        if (typeof showNotification === 'function') {
+            showNotification('تم تسجيل الدخول بنجاح', 'success');
+        }
+    } catch (err) {
+        if (typeof showNotification === 'function') {
+            showNotification('تعذر التحقق من بيانات الدخول حالياً، يرجى المحاولة لاحقاً', 'error');
+        }
+    }
+}
+
+// ==========================================
+// 4. التبويبات والعرض والتنقل حسب الصلاحيات المحددة
+// ==========================================
+function getAllowedTabsForCurrentUser() {
+    const activeUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!activeUser || activeUser.active === false) return [];
+
+    const allTabs = Array.isArray(window.ALL_SYSTEM_TABS) ? window.ALL_SYSTEM_TABS : ALL_SYSTEM_TABS;
+
+    const ownerCheck = (typeof isOwnerAccount === 'function') ? isOwnerAccount(activeUser) : false;
+    if (ownerCheck) {
+        return allTabs;
+    }
+
+    if (Array.isArray(activeUser.allowedTabs)) {
+        return allTabs.filter(t => activeUser.allowedTabs.includes(t.id));
+    }
+
+    if (Array.isArray(activeUser.tabs)) {
+        return allTabs.filter(t => activeUser.tabs.includes(t.id));
+    }
+
+    return [];
+}
+
+function renderTabs() {
+    if (typeof renderStaffUsersTable === 'function') {
+        renderStaffUsersTable();
+    }
+
+    const container = document.getElementById('navigationTabsContainer');
+    if (!container) return;
+
+    const tabs = getAllowedTabsForCurrentUser();
+    container.textContent = '';
+
+    if (!tabs || tabs.length === 0) {
+        document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+        const msgDiv = document.createElement('div');
+        msgDiv.className = 'p-4 text-rose-600 font-bold text-center';
+        msgDiv.textContent = 'غير مصرح لك بالدخول أو لا توجد تبويبات مفعلة لهذا الحساب.';
+        container.appendChild(msgDiv);
+        return;
+    }
+
+    let activeTab = (typeof currentTab !== 'undefined' && currentTab) ? currentTab : window.currentTab;
+    if (!activeTab || !tabs.some(t => t.id === activeTab)) {
+        activeTab = tabs[0].id;
+        if (typeof currentTab !== 'undefined') {
+            currentTab = activeTab;
+        }
+        window.currentTab = activeTab;
+    }
+
+    const fragment = document.createDocumentFragment();
+    tabs.forEach(t => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isActive = activeTab === t.id;
+        btn.className = `tab-btn px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+            isActive
+                ? 'bg-emerald-600 text-white shadow-md'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+        }`;
+
+        const icon = document.createElement('i');
+        icon.className = `fa-solid ${t.icon}`;
+
+        btn.append(icon, document.createTextNode(` ${t.name}`));
+        btn.addEventListener('click', () => {
+            if (typeof switchTab === 'function') {
+                switchTab(t.id, btn);
+            }
+        });
+
+        fragment.appendChild(btn);
+    });
+
+    container.appendChild(fragment);
+
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+    const activeEl = document.getElementById(activeTab);
+    if (activeEl) {
+        activeEl.classList.remove('hidden');
+    }
+}
+
+function switchTab(tabId, clickedButton) {
+    const allowedTabs = getAllowedTabsForCurrentUser();
+    if (!allowedTabs.some(t => t.id === tabId)) {
+        if (typeof showNotification === 'function') {
+            showNotification('ليس لديك صلاحية للوصول إلى هذا التبويب', 'error');
+        }
+        return;
+    }
+
+    if (typeof currentTab !== 'undefined') {
+        currentTab = tabId;
+    }
+    window.currentTab = tabId;
+
+    document.querySelectorAll('.tab-content').forEach(section => {
+        section.classList.add('hidden');
+    });
+
+    const targetSection = document.getElementById(tabId);
+    if (targetSection) {
+        targetSection.classList.remove('hidden');
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('bg-emerald-600', 'text-white', 'shadow-md');
+        btn.classList.add('bg-white', 'text-slate-700', 'border', 'border-slate-200');
+    });
+
+    if (clickedButton) {
+        clickedButton.classList.remove('bg-white', 'text-slate-700', 'border', 'border-slate-200', 'hover:bg-slate-100');
+        clickedButton.classList.add('bg-emerald-600', 'text-white', 'shadow-md');
+    }
+}
+
+window.handleLogin = handleLogin;
+window.renderTabs = renderTabs;
+window.switchTab = switchTab;
 function getStaffUsersList() {
     window.appData = window.appData || {};
     if (!Array.isArray(window.appData.staffUsers)) {
