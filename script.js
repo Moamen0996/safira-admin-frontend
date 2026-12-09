@@ -3396,6 +3396,16 @@ window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;
 
 
 // ===== جدول اعتماد المرتجع من المندوب - جديد =====
+function isWarehouseReturnApproved(s) {
+  if (!s) return false;
+  return Boolean(
+    s.warehouseApproved ||
+    s.warehouseReturnStatus === 'approved' ||
+    s.status === 'في المخزن'
+  );
+}
+
+// ====== جدول اعتماد المرتجع من المندوب - جديد ======
 function renderWarehouseReturnsTable(){
   var el = document.getElementById('warehouseReturnsTable');
   if(!el) return;
@@ -3412,25 +3422,25 @@ function renderWarehouseReturnsTable(){
     couriers.forEach(c=>{ var o=document.createElement('option'); o.value=c; o.textContent=c; cfEl.appendChild(o); });
   }
 
-  var filtered = list.filter(s=>{
-    var isApproved = s.warehouseApproved || s.status==='في المخزن';
-    if(st==='pending' && isApproved) return false;
-    if(st==='approved' && !isApproved) return false;
-    if(cf && (s.courier||s.courierName)!==cf) return false;
-    if(q && !((s.code||s.id||'').toString().includes(q))) return false;
+ var filtered = list.filter(s => {
+    var isApproved = isWarehouseReturnApproved(s);
+    if (st === 'pending' && isApproved) return false;
+    if (st === 'approved' && !isApproved) return false;
+    if (cf && (s.courier || s.courierName) !== cf) return false;
+    if (q && !((s.code || s.id || '').toString().includes(q))) return false;
     return true;
   });
 
   var pendEl = document.getElementById('wrPendingCount');
   var apprEl = document.getElementById('wrApprovedCount');
-  if(pendEl) pendEl.textContent = list.filter(s=>!(s.warehouseApproved||s.status==='في المخزن')).length;
-  if(apprEl) apprEl.textContent = list.filter(s=>(s.warehouseApproved||s.status==='في المخزن')).length;
+  if (pendEl) pendEl.textContent = list.filter(s => !isWarehouseReturnApproved(s)).length;
+  if (apprEl) apprEl.textContent = list.filter(s => isWarehouseReturnApproved(s)).length;
 
-  el.innerHTML = filtered.map(function(s){
-    var code = s.code||s.id;
-    var isApproved = s.warehouseApproved || s.status==='في المخزن';
-    return '<tr class="hover:bg-slate-50 '+(isApproved?'bg-green-50/40':'')+'">'
-      + '<td class="p-2.5 font-bold">'+code+'</td>'
+  el.innerHTML = filtered.map(function (s) {
+    var code = s.code || s.id;
+    var isApproved = isWarehouseReturnApproved(s);
+    return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-green-50/40' : '') + '">'
+        + '<td class="p-2.5 font-bold">'+code+'</td>'
       + '<td class="p-2.5">'+(s.merchant||s.merchantName||'-')+'</td>'
       + '<td class="p-2.5">'+(s.customer||s.customerName||'-')+' / '+(s.phone||s.customerPhone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td>'
       + '<td class="p-2.5">'+(s.courier||s.courierName||'-')+'</td>'
