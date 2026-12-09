@@ -7422,6 +7422,278 @@ function loadSavedStatusRules() {
     }
   }
 
+
+    // ==========================================
+// 1. أدوات الـ API والحسابات والحفظ الآمن
+// ==========================================
+function toSafeNumber(value, fallback = 0) {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : fallback;
+    }
+    if (typeof value === 'string') {
+        const normalized = value
+            .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632))
+            .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776))
+            .replace(/[^\d.-]/g, '');
+        if (!normalized || normalized === '-' || normalized === '.') return fallback;
+        const parsed = Number(normalized);
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+    return fallback;
+}
+
+function getResolvedApiBaseUrl() {
+    const rawBase =
+        (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) ||
+        (typeof window !== 'undefined' && window.API_BASE_URL) ||
+        '';
+    const cleaned = String(rawBase).trim().replace(/\/+$/, '');
+    if (cleaned) return cleaned;
+    if (typeof window !== 'undefined' && window.location && window.location.origin) {
+        return String(window.location.origin).replace(/\/+$/, '');
+    }
+    return '';
+}
+
+function buildApiUrl(endpoint) {
+    const rawEndpoint = String(endpoint || '').trim();
+    if (!rawEndpoint) return getResolvedApiBaseUrl();
+    if (/^https?:\/\//i.test(rawEndpoint)) {
+        return rawEndpoint;
+    }
+
+    const base = getResolvedApiBaseUrl();
+    const path = rawEndpoint.startsWith('/') ? rawEndpoint : `/${rawEndpoint}`;
+
+    // إذا كان base ينتهي بـ /api والمسار يبدأ بـ /api، نزيل التكرار
+    if (base.endsWith('/api') && path.startsWith('/api/')) {
+        return `${base}${path.slice(4)}`;
+    }
+    return `${base}${path}`;
+}
+
+async function apiFetchJson(endpoint, options = {}) {
+    const url = buildApiUrl(endpoint);
+    const mergedOptions = {
+        ...options,
+        headers: {
+            'Content-Type': 'application/json',
+            ...(options.headers || {})
+        }
+    };
+
+    const res = await fetch(url, mergedOptions);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+        const text = await res.text().catch(() => '');
+        throw new Error(text || `استجابة غير JSON من ${url}`);
+    }
+
+    const data = await res.json();
+    if (!res.ok) {
+        const errMsg = (data && (data.message || data.error)) || `فشل الطلب (${res.status})`;
+        const error = new Error(errMsg);
+        error.status = res.status;
+        error.data = data;
+        throw error;
+    }
+    return data;
+}
+
+/**
+ * يدمج مصفوفة قادمة من السيرفر بأمان دون تصفير البيانات الحالية عند فشل السيرفر
+ * @param {Array|null|undefined} serverItems
+ * @param {Array} currentItems
+ * @param {Object} opts { allowEmptyServerArray: boolean }
+ */
+function mergeCloudArraySafely(serverItems, currentItems = [], opts = {}) {
+    const safeCurrent = Array.isArray(currentItems) ? currentItems : [];
+    const allowEmpty = Boolean(opts.allowEmptyServerArray);
+
+    if (!Array.isArray(serverItems)) {
+        return safeCurrent;
+    }
+    if (serverItems.length === 0 && !allowEmpty && safeCurrent.length > 0) {
+        return safeCurrent;
+    }
+
+    const getKey = (item) => {
+        if (!item || typeof item !== 'object') return null;
+        return item.id ?? item._id ?? item.code ?? item.trackingNumber ?? null;
+    };
+
+    const serverMap = new Map();
+    const withoutKey = [];
+
+    serverItems.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const key = getKey(item);
+        if (key !== null && key !== undefined && String(key) !== '') {
+            serverMap.set(String(key), item);
+        } else {
+            withoutKey.push(item);
+        }
+    });
+
+    // نبدأ بالعناصر الموجودة محلياً لتحديث المطابق منها والاحتفاظ بالعناصر المحلية غير المزامنة
+    const result = [];
+    const seenKeys = new Set();
+
+    safeCurrent.forEach(localItem => {
+        if (!localItem || typeof localItem !== 'object') return;
+        const key = getKey(localItem);
+        if (key !== null && key !== undefined && String(key) !== '') {
+            const keyStr = String(key);
+            seenKeys.add(keyStr);
+            if (serverMap.has(keyStr)) {
+                result.push({ ...localItem, ...serverMap.get(keyStr) });
+            } else {
+                result.push(localItem);
+            }
+        } else {
+            result.push(localItem);
+        }
+    });
+
+    // نضيف أي عناصر جديدة من السيرفر لم تكن موجودة محلياً
+    serverMap.forEach((srvItem, keyStr) => {
+        if (!seenKeys.has(keyStr)) {
+            result.push(srvItem);
+        }
+    });
+
+    return result.concat(withoutKey);
+}
+
+/**
+ * يمنع تكرار استدعاء نفس دالة الحفظ في وقت متقارب جداً ويُرتّب التنفيذ بالتتابع
+ */
+function createGuardedSave(saveFn, minIntervalMs = 350) {
+    let queue = Promise.resolve();
+    let lastRunAt = 0;
+
+    return function guardedSave(...args) {
+        queue = queue.then(async () => {
+            const now = Date.now();
+            const elapsed = now - lastRunAt;
+            if (elapsed < minIntervalMs) {
+                await new Promise(resolve => setTimeout(resolve, minIntervalMs - elapsed));
+            }
+            lastRunAt = Date.now();
+            return await saveFn.apply(this, args);
+        }).catch(err => {
+            console.error('خطأ أثناء الحفظ:', err);
+        });
+        return queue;
+    };
+}
+
+window.toSafeNumber = toSafeNumber;
+window.getResolvedApiBaseUrl = getResolvedApiBaseUrl;
+window.buildApiUrl = buildApiUrl;
+window.apiFetchJson = apiFetchJson;
+window.mergeCloudArraySafely = mergeCloudArraySafely;
+window.createGuardedSave = createGuardedSave;
+
+
+    // ==========================================
+// 2. مستمعات عامة آمنة (بدون تعارض مع المودالات أو فورم الخزينة)
+// ==========================================
+(function initSafeGlobalListeners() {
+    if (window.__safiraSafeGlobalListenersBound) return;
+    window.__safiraSafeGlobalListenersBound = true;
+
+    const recentButtonClicks = new WeakMap();
+    const DOUBLE_CLICK_GUARD_MS = 400;
+
+    document.addEventListener('click', (event) => {
+        const target = event.target;
+        if (!target || !(target instanceof Element)) return;
+
+        // نتحقق فقط على الأزرار أو عناصر التحكم التفاعلية
+        const interactiveEl = target.closest('button, [role="button"], a[data-action]');
+        if (!interactiveEl) return;
+
+        // استثناءات صريحة حتى لا يتعطل أي مودال أو تبويب أو زر سريع
+        if (
+            interactiveEl.hasAttribute('data-allow-rapid-click') ||
+            interactiveEl.closest('[data-modal], .modal, .modal-backdrop, [role="dialog"]') ||
+            interactiveEl.classList.contains('tab-btn') ||
+            interactiveEl.type === 'submit'
+        ) {
+            return;
+        }
+
+        const now = Date.now();
+        const lastClick = recentButtonClicks.get(interactiveEl) || 0;
+
+        if (now - lastClick < DOUBLE_CLICK_GUARD_MS) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+
+        recentButtonClicks.set(interactiveEl, now);
+    }, true); // Capture phase قبل مستمعات الأزرار الحساسة
+})();
+
+/**
+ * ربط آمن لنموذج الخزينة (إيرادات/مصروفات/تسويات) يمنع الإرسال المزدوج ولا يتعارض مع زر الحفظ
+ * @param {string|HTMLFormElement} formOrId
+ * @param {Function} onSubmitHandler async (formDataObj, event, formEl) => {}
+ */
+function bindSafeFinanceForm(formOrId, onSubmitHandler) {
+    const formEl = typeof formOrId === 'string'
+        ? document.getElementById(formOrId)
+        : formOrId;
+
+    if (!formEl || formEl.dataset.safiraFinanceBound === 'true') return;
+    formEl.dataset.safiraFinanceBound = 'true';
+
+    // التأكد أن زر الحفظ داخل الفورم لا يُمنع بالـ click guard
+    formEl.querySelectorAll('button[type="submit"], button:not([type])').forEach(btn => {
+        btn.setAttribute('data-allow-rapid-click', 'true');
+    });
+
+    let isSubmitting = false;
+
+    formEl.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (isSubmitting) return;
+        isSubmitting = true;
+
+        const submitButtons = Array.from(formEl.querySelectorAll('button[type="submit"]'));
+        submitButtons.forEach(btn => {
+            btn.disabled = true;
+        });
+
+        try {
+            const rawData = Object.fromEntries(new FormData(formEl).entries());
+            // تحويل أي حقول مالية معروفة لأرقام آمنة تلقائياً
+            ['amount', 'value', 'total', 'paid', 'remaining', 'discount', 'fee', 'commission'].forEach(key => {
+                if (key in rawData) {
+                    rawData[key] = toSafeNumber(rawData[key], 0);
+                }
+            });
+
+            if (typeof onSubmitHandler === 'function') {
+                await onSubmitHandler(rawData, event, formEl);
+            }
+        } finally {
+            isSubmitting = false;
+            submitButtons.forEach(btn => {
+                btn.disabled = false;
+            });
+        }
+    });
+}
+
+window.bindSafeFinanceForm = bindSafeFinanceForm;
+
+
+    
   function scheduleGlobalUIUpdate(delay = 60) {
     if (pendingRenderTimer) {
       clearTimeout(pendingRenderTimer);
@@ -7486,3 +7758,5 @@ function loadSavedStatusRules() {
     scheduleGlobalUIUpdate(120);
   }
 })();
+
+
