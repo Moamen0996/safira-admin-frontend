@@ -4725,12 +4725,13 @@ function approveWarehouseReturn(codeOrId) {
 
     const nowIso = new Date().toISOString();
 
-    s.warehouseApproved = true;
-    s.warehouseApprovedAt = nowIso;
-    s.warehouseReceivedAt = nowIso;
-    s.warehouseApprovedBy =
-        typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
-    s.status = 'في المخزن';
+s.warehouseApproved = true;
+s.warehouseReturnStatus = 'approved';
+s.warehouseApprovedAt = nowIso;
+s.warehouseReceivedAt = nowIso;
+s.warehouseApprovedBy =
+  typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
+s.status = 'في المخزن';
 
     if (typeof saveDataSafe === 'function') {
         saveDataSafe();
