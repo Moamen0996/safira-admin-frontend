@@ -899,115 +899,334 @@ function renderChart() {
     });
 }
 
-
 // ==========================================
 // 2. دالة عرض الجدول السريعة والديناميكية للأسعار
 // ==========================================
+function parseNumericAmount(val, fallback = 0) {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+    if (typeof val === 'string') {
+        const cleaned = val.replace(/[^\d.-]/g, '');
+        const num = Number(cleaned);
+        return Number.isFinite(num) ? num : fallback;
+    }
+    return fallback;
+}
+
+function getShipmentDisplayId(s) {
+    return s.id || s._id || s.trackingNumber || s.code || '';
+}
+
 function renderShipmentsTable() {
     let tbody = document.getElementById('shipmentsTableBody');
     if (!tbody) {
         const table = document.querySelector('table');
-        if (table) {
-            tbody = document.createElement('tbody');
-            tbody.id = 'shipmentsTableBody';
-            table.appendChild(tbody);
-        } else {
-            return;
-        }
+        if (!table) return;
+        tbody = document.createElement('tbody');
+        tbody.id = 'shipmentsTableBody';
+        table.appendChild(tbody);
     }
 
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    let shipments = Array.isArray(store.shipments) ? store.shipments : [];
+    let shipments = Array.isArray(store.shipments) ? [...store.shipments] : [];
 
-    if (currentUser && currentUser.role === 'merchant') {
-        shipments = shipments.filter(s => s.merchant === currentUser.name);
+    const activeUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (activeUser && activeUser.role === 'merchant') {
+        shipments = shipments.filter(s => s.merchant === activeUser.name);
     }
+
+    const activeGovFilter = (typeof selectedGovernorateFilter !== 'undefined')
+        ? selectedGovernorateFilter
+        : null;
 
     const govContainer = document.getElementById('governoratesButtonsContainer');
     if (govContainer) {
-        const uniqueGovs = [...new Set(shipments.map(s => s.city))].filter(Boolean);
-        govContainer.innerHTML = `
-            <button onclick="filterByGovernorate(null)" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${selectedGovernorateFilter === null ? 'bg-safira-600 text-white' : 'bg-slate-200 text-slate-700'}">الكل (${shipments.length})</button>
-            ${uniqueGovs.map(g => `
-                <button onclick="filterByGovernorate('${g}')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${selectedGovernorateFilter === g ? 'bg-safira-600 text-white' : 'bg-slate-200 text-slate-700'}">${g}</button>
-            `).join('')}
-        `;
+        const uniqueGovs = [...new Set(shipments.map(s => s.city).filter(Boolean))];
+        govContainer.textContent = '';
+
+        const allBtn = document.createElement('button');
+        allBtn.type = 'button';
+        allBtn.className = `px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+            activeGovFilter === null ? 'bg-safira-600 text-white' : 'bg-slate-200 text-slate-700'
+        }`;
+        allBtn.textContent = `الكل (${shipments.length})`;
+        allBtn.addEventListener('click', () => {
+            if (typeof filterByGovernorate === 'function') filterByGovernorate(null);
+        });
+        govContainer.appendChild(allBtn);
+
+        uniqueGovs.forEach(gov => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                activeGovFilter === gov ? 'bg-safira-600 text-white' : 'bg-slate-200 text-slate-700'
+            }`;
+            btn.textContent = gov;
+            btn.addEventListener('click', () => {
+                if (typeof filterByGovernorate === 'function') filterByGovernorate(gov);
+            });
+            govContainer.appendChild(btn);
+        });
     }
 
-    if (selectedGovernorateFilter) {
-        shipments = shipments.filter(s => s.city === selectedGovernorateFilter);
+    if (activeGovFilter) {
+        shipments = shipments.filter(s => s.city === activeGovFilter);
     }
 
+    tbody.textContent = '';
     if (shipments.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-bold text-sm">لا توجد شحنات مسجلة في النظام حالياً أو مطابقة للفلتر</td></tr>`;
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'text-center py-8 text-slate-400 font-bold text-sm';
+        td.textContent = 'لا توجد شحنات مسجلة في النظام حالياً أو مطابقة للفلتر';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
         return;
     }
 
-    let rowsHTML = '';
-    for (let i = 0; i < shipments.length; i++) {
-        let s = shipments[i];
+    const fragment = document.createDocumentFragment();
+    const canDelete = Boolean(activeUser && (activeUser.role === 'owner' || activeUser.role === 'admin'));
 
-        // حساب السعر ديناميكياً ودقيقاً لكل منطقة ومحافظة
+    for (let i = 0; i < shipments.length; i++) {
+        const s = shipments[i];
+        const shipmentId = getShipmentDisplayId(s);
+
         const computedRates = (typeof getRatesForLocation === 'function')
             ? getRatesForLocation(s.city, s.region || s.address)
             : { merchantPrice: 100, courierPrice: 35 };
 
-        const isFinalizedShipment = String(s.status || '').trim() === 'تم التسليم' || Boolean(s.settled || s.isSettled);
-        let mShip = isFinalizedShipment
-            ? (s.mShip ?? computedRates.merchantPrice)
-            : computedRates.merchantPrice;
+        const statusLabel = String(s.status || 'جديدة').trim();
+        const isFinalizedShipment = statusLabel === 'تم التسليم' || Boolean(s.settled || s.isSettled);
+        const mShip = isFinalizedShipment
+            ? parseNumericAmount(s.mShip, computedRates.merchantPrice)
+            : parseNumericAmount(computedRates.merchantPrice, 100);
 
-        if (!isFinalizedShipment) {
-            s.mShip = computedRates.merchantPrice;
-            s.cShip = computedRates.courierPrice;
+        const amountVal = parseNumericAmount(s.amount ?? s.cod ?? s.cost ?? s.total, 0);
+        const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
+        const notesVal = s.notes || s.note || s.remarks || '-';
+        const statusReason = s.statusReason || s.statusNote || s.returnReason || s.rejectReason || s.deliveryNote || s.customerFeedback || s.customerOpinion || '';
+
+        const isReturned = statusLabel.includes('مرتجع') || statusLabel.includes('رفض') || statusLabel.includes('رفض الاستلام') || statusLabel.includes('ملغي');
+        const isDelivered = statusLabel.includes('تم التسليم');
+
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition border-b border-slate-100 cursor-pointer';
+        tr.title = 'انقر لعرض تفاصيل الشحنة';
+        tr.addEventListener('click', () => {
+            if (typeof openShipmentDetailsModal === 'function') openShipmentDetailsModal(shipmentId);
+        });
+
+        // 1. الكود والتاريخ
+        const tdCode = document.createElement('td');
+        tdCode.className = 'py-3 px-4 font-mono font-bold text-slate-800 text-xs';
+        tdCode.textContent = s.code || shipmentId || '-';
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'block text-[10px] text-slate-400';
+        dateSpan.textContent = s.date ? String(s.date).slice(0, 10) : '';
+        tdCode.appendChild(dateSpan);
+
+        // 2. التاجر
+        const tdMerchant = document.createElement('td');
+        tdMerchant.className = 'py-3 px-4 font-bold text-slate-700 text-xs';
+        tdMerchant.textContent = s.merchant?.name || s.merchant?.username || s.merchant || s.merchantName || '-';
+
+        // 3. العميل والعنوان
+        const tdCustomer = document.createElement('td');
+        tdCustomer.className = 'py-3 px-4';
+        const custNameDiv = document.createElement('div');
+        custNameDiv.className = 'font-bold text-slate-900 text-xs';
+        custNameDiv.textContent = s.customer || s.recipientName || s.customerName || '-';
+
+        const custMetaDiv = document.createElement('div');
+        custMetaDiv.className = 'text-[11px] text-slate-500';
+        const phoneVal = s.phone || s.customerPhone || '-';
+        const cityVal = s.city || s.governorate || 'القاهرة';
+        custMetaDiv.textContent = `📞 ${phoneVal} | 📍 ${cityVal}${s.region ? ' - ' + s.region : ''}`;
+
+        const custAddrDiv = document.createElement('div');
+        custAddrDiv.className = 'text-[11px] text-slate-700 font-semibold';
+        custAddrDiv.textContent = detailedAddr;
+
+        tdCustomer.append(custNameDiv, custMetaDiv, custAddrDiv);
+
+        // 4. المبلغ
+        const tdAmount = document.createElement('td');
+        tdAmount.className = 'py-3 px-4 font-black text-emerald-600 text-xs';
+        tdAmount.textContent = `${amountVal} ج.م`;
+
+        // 5. سعر الشحن للتاجر
+        const tdShip = document.createElement('td');
+        tdShip.className = 'py-3 px-4 font-semibold text-slate-700 text-xs';
+        tdShip.textContent = `${mShip} ج.م`;
+
+        // 6. الملاحظات
+        const tdNotes = document.createElement('td');
+        tdNotes.className = 'py-3 px-4 max-w-[150px]';
+        const noteBox = document.createElement('div');
+        noteBox.className = 'text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1';
+        noteBox.textContent = notesVal;
+        tdNotes.appendChild(noteBox);
+
+        // 7. الحالة والسبب
+        const tdStatus = document.createElement('td');
+        tdStatus.className = 'py-3 px-4';
+        const badge = document.createElement('span');
+        badge.className = `px-2.5 py-1 rounded-full text-[10px] font-bold ${
+            isDelivered ? 'bg-emerald-100 text-emerald-700'
+                : isReturned ? 'bg-rose-100 text-rose-700'
+                : 'bg-amber-100 text-amber-700'
+        }`;
+        badge.textContent = statusLabel;
+        tdStatus.appendChild(badge);
+
+        const reasonDiv = document.createElement('div');
+        if (statusReason) {
+            reasonDiv.className = `text-[11px] mt-1 ${
+                isReturned ? 'text-rose-600 font-bold'
+                    : isDelivered ? 'text-emerald-700'
+                    : 'text-slate-600'
+            }`;
+            const prefix = isReturned ? 'السبب: ' : isDelivered ? 'رأي العميل: ' : 'ملاحظة الحالة: ';
+            reasonDiv.textContent = `${prefix}${statusReason}`;
+        } else {
+            reasonDiv.className = 'text-[10px] text-slate-400 mt-1';
+            reasonDiv.textContent = '- لا يوجد سبب مسجل -';
+        }
+        tdStatus.appendChild(reasonDiv);
+
+        // 8. الإجراءات
+        const tdActions = document.createElement('td');
+        tdActions.className = 'py-3 px-4 text-center space-x-1 space-x-reverse';
+
+        const addActionBtn = (title, btnClass, iconClass, handler) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = btnClass;
+            btn.title = title;
+            const icon = document.createElement('i');
+            icon.className = iconClass;
+            btn.appendChild(icon);
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                handler();
+            });
+            tdActions.appendChild(btn);
+        };
+
+        addActionBtn('تعديل الشحنة', 'bg-indigo-50 hover:bg-indigo-100 text-indigo-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition', 'fa-solid fa-pen', () => {
+            if (typeof openEditShipmentModal === 'function') openEditShipmentModal(shipmentId);
+        });
+        addActionBtn('طباعة البوليصة', 'bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition', 'fa-solid fa-print', () => {
+            if (typeof openWaybillModal === 'function') openWaybillModal(shipmentId);
+        });
+        addActionBtn('تتبع خط سير الشحنة', 'bg-blue-50 hover:bg-blue-100 text-blue-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition', 'fa-solid fa-map-location-dot', () => {
+            if (typeof openTrackingModal === 'function') openTrackingModal(shipmentId);
+        });
+        addActionBtn('خريطة المندوب', 'bg-amber-50 hover:bg-amber-100 text-amber-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition', 'fa-solid fa-satellite-dish', () => {
+            if (typeof openCourierMapModal === 'function') openCourierMapModal();
+        });
+
+        if (canDelete) {
+            addActionBtn('حذف الأوردر', 'bg-rose-50 hover:bg-rose-100 text-rose-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition', 'fa-solid fa-trash', () => {
+                if (typeof requestDeleteShipment === 'function') requestDeleteShipment(shipmentId);
+            });
         }
 
-        // cShip موجود في الداتا بس مش هيظهر في الجدول حسب طلبك
-        let amountVal = s.amount || s.cod || s.cost || s.total || 0;
-        let detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '';
-        let notesVal = s.notes || s.note || s.remarks || '-';
-        let statusReason = s.statusReason || s.statusNote || s.returnReason || s.rejectReason || s.deliveryNote || s.customerFeedback || s.customerOpinion || '';
-        let statusLabel = s.status || 'جديدة';
-        let isReturned = statusLabel.includes('مرتجع') || statusLabel.includes('رفض') || statusLabel.includes('رفض الاستلام') || statusLabel.includes('ملغي');
-        let isDelivered = statusLabel.includes('تم التسليم');
-
-        rowsHTML += `
-            <tr onclick="openShipmentDetailsModal('${s.id || s._id}')" class="hover:bg-slate-50 transition border-b border-slate-100 cursor-pointer" title="انقر لعرض تفاصيل الشحنة">
-                <td class="py-3 px-4 font-mono font-bold text-slate-800 text-xs">${s.code || s.id || s._id}<br><span class="text-[10px] text-slate-400">${s.date || ''}</span></td>
-                <td class="py-3 px-4 font-bold text-slate-700 text-xs">${s.merchant || '-'}</td>
-                <td class="py-3 px-4">
-                    <div class="font-bold text-slate-900 text-xs">${s.customer || s.recipientName || '-'}</div>
-                    <div class="text-[11px] text-slate-500">
-                        📞 ${s.phone || s.customerPhone || '-'} | 📍 ${s.city || 'القاهرة'}${s.region ? ' - ' + s.region : ''}
-                    </div>
-                    <div class="text-[11px] text-slate-700 font-semibold">${detailedAddr || '-'}</div>
-                </td>
-                <td class="py-3 px-4 font-black text-emerald-600 text-xs">${amountVal} ج.م</td>
-                <td class="py-3 px-4 font-semibold text-slate-700 text-xs">${mShip} ج.م</td>
-                <td class="py-3 px-4 max-w-[150px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${notesVal}</div></td>
-                <td class="py-3 px-4">
-                    <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${isDelivered ? 'bg-emerald-100 text-emerald-700' : isReturned ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}">
-                        ${statusLabel}
-                    </span>
-                    ${statusReason ? `<div class="text-[11px] mt-1 ${isReturned ? 'text-rose-600 font-bold' : isDelivered ? 'text-emerald-700' : 'text-slate-600'}">${isReturned ? 'السبب: ' : isDelivered ? 'رأي العميل: ' : 'ملاحظة الحالة: '}${statusReason}</div>` : `<div class="text-[10px] text-slate-400 mt-1">- لا يوجد سبب مسجل -</div>`}
-                </td>
-                <td class="py-3 px-4 text-center space-x-1 space-x-reverse">
-                    <button onclick="event.stopPropagation(); openEditShipmentModal('${s.id || s._id}')" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition" title="تعديل الشحنة"><i class="fa-solid fa-pen"></i></button>
-                    <button onclick="event.stopPropagation(); openWaybillModal('${s.id || s._id}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition" title="طباعة البوليصة"><i class="fa-solid fa-print"></i></button>
-                    <button onclick="event.stopPropagation(); openTrackingModal('${s.id || s._id}')" class="bg-blue-50 hover:bg-blue-100 text-blue-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition" title="تتبع خط سير الشحنة"><i class="fa-solid fa-map-location-dot"></i></button>
-                    <button onclick="event.stopPropagation(); openCourierMapModal()" class="bg-amber-50 hover:bg-amber-100 text-amber-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition" title="خريطة المندوب"><i class="fa-solid fa-satellite-dish"></i></button>
-                    ${(currentUser && (currentUser.role === 'owner' || currentUser.role === 'admin')) ? `<button onclick="event.stopPropagation(); requestDeleteShipment('${s.id || s._id}')" class="bg-rose-50 hover:bg-rose-100 text-rose-600 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition" title="حذف الأوردر"><i class="fa-solid fa-trash"></i></button>` : ''}
-                </td>
-            </tr>
-        `;
+        tr.append(tdCode, tdMerchant, tdCustomer, tdAmount, tdShip, tdNotes, tdStatus, tdActions);
+        fragment.appendChild(tr);
     }
 
-    tbody.innerHTML = rowsHTML;
+    tbody.appendChild(fragment);
+}
+
+// رندر قائمة مفلترة جاهزة في نفس الجدول بدون إعادة بناء الهيدر أو تصفير الفلاتر
+function renderShipmentsTableData(list) {
+    const tbody = document.getElementById('shipmentsTableBody');
+    if (!tbody) return;
+
+    tbody.textContent = '';
+    if (!Array.isArray(list) || list.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 7;
+        td.className = 'py-6 text-center text-slate-400 font-bold';
+        td.textContent = 'لا توجد شحنات مطابقة';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    list.forEach(s => {
+        const shipmentId = getShipmentDisplayId(s);
+        const merchantName = s.merchant?.name || s.merchant?.username || s.merchant || s.merchantName || '-';
+        const customer = s.customer || s.recipientName || s.customerName || '-';
+        const gov = s.city || s.governorate || '';
+        const addr = s.address || '';
+        const codVal = parseNumericAmount(s.cod ?? s.amount, 0);
+        const shipFee = parseNumericAmount(s.shippingFee ?? s.mShip, 0);
+        const rawDate = s.date || s.createdAt || '';
+
+        const tr = document.createElement('tr');
+        tr.className = 'border-b hover:bg-slate-50 transition cursor-pointer';
+        tr.addEventListener('click', () => {
+            if (typeof openShipmentDetailsModal === 'function') openShipmentDetailsModal(shipmentId);
+        });
+
+        const tdId = document.createElement('td');
+        tdId.className = 'py-3 px-4 font-bold';
+        tdId.textContent = shipmentId || '-';
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'block text-[11px] text-slate-400';
+        dateSpan.textContent = rawDate ? String(rawDate).slice(0, 10) : '';
+        tdId.appendChild(dateSpan);
+
+        const tdMerchant = document.createElement('td');
+        tdMerchant.className = 'py-3 px-4';
+        tdMerchant.textContent = merchantName;
+
+        const tdCust = document.createElement('td');
+        tdCust.className = 'py-3 px-4';
+        tdCust.textContent = customer;
+        const addrSpan = document.createElement('span');
+        addrSpan.className = 'block text-slate-400';
+        addrSpan.textContent = `${gov}${gov && addr ? ' - ' : ''}${addr}`;
+        tdCust.appendChild(addrSpan);
+
+        const tdCod = document.createElement('td');
+        tdCod.className = 'py-3 px-4 font-bold';
+        tdCod.textContent = `${codVal} ج.م`;
+
+        const tdFee = document.createElement('td');
+        tdFee.className = 'py-3 px-4';
+        tdFee.textContent = `${shipFee}`;
+
+        const tdStatus = document.createElement('td');
+        tdStatus.className = 'py-3 px-4';
+        tdStatus.textContent = s.status || '-';
+
+        const tdAction = document.createElement('td');
+        tdAction.className = 'py-3 px-4 text-center';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'text-indigo-600 font-bold text-xs';
+        editBtn.textContent = 'تعديل';
+        editBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (typeof openEditShipmentModal === 'function') openEditShipmentModal(shipmentId);
+        });
+        tdAction.appendChild(editBtn);
+
+        tr.append(tdId, tdMerchant, tdCust, tdCod, tdFee, tdStatus, tdAction);
+        fragment.appendChild(tr);
+    });
+
+    tbody.appendChild(fragment);
 }
 
 window.renderShipmentsTable = renderShipmentsTable;
-window.handleSavePricingRate = handleSavePricingRate;
-
+window.renderShipmentsTableData = renderShipmentsTableData;
 
 
 // دالة فتح تفاصيل الشحنة والأوردر عند النقر عليه - نسخة دورة الشحنة الكاملة
@@ -1305,33 +1524,6 @@ function filterShipmentsTable() {
   );
 }
 
-// رندر الشحنات - من غير بناء thead كل مرة
-function renderShipmentsTableData(list) {
-  const tbody = document.getElementById('shipmentsTableBody');
-  if (!tbody) return;
-
-  if (!list || list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400 font-bold">لا توجد شحنات مطابقة</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = list.map(s => {
-    const merchantName = s.merchant?.name || s.merchant?.username || s.merchant || s.merchantName || '-';
-    const customer = s.recipientName || s.customerName || '-';
-    return `
-    <tr class="border-b">
-      <td class="py-3 px-4 font-bold">${s.id || s.trackingNumber || '-' }<br><span class="text-[11px] text-slate-400">${(s.date || s.createdAt || '').toString().slice(0,10)}</span></td>
-      <td class="py-3 px-4">${merchantName}</td>
-      <td class="py-3 px-4">${customer}<br><span class="text-slate-400">${s.governorate || ''} - ${s.address || ''}</span></td>
-      <td class="py-3 px-4 font-bold">${s.cod || s.amount || 0} ج.م</td>
-      <td class="py-3 px-4">${s.shippingFee || 0}</td>
-      <td class="py-3 px-4">${s.status || '-'}</td>
-      <td class="py-3 px-4 text-center">
-        <button onclick="openEditShipmentModal('${s._id || s.id}')" class="text-indigo-600 font-bold text-xs">تعديل</button>
-      </td>
-    </tr>`;
-  }).join('');
-}
 
 
 function attachAuditMetadata(obj) {
