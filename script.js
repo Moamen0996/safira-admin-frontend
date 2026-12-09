@@ -2886,23 +2886,6 @@ async function bulkTransferToCourier() {
 }
 window.bulkTransferToCourier = bulkTransferToCourier;
 
-// دالة منفصلة لتحديث واجهة الجداول وتصفية الشحنات المحولة لمنع التكرار
-function refreshDistributionAndWarehouseUI() {
-    const masterCb = document.getElementById('selectAllShipments');
-    if (masterCb) masterCb.checked = false;
-
-    if (typeof renderLogisticDistributionTable === 'function') {
-        renderLogisticDistributionTable(); // ستستبعد تلقائياً الشحنات التي حالتها 'مع المندوب'
-    }
-    if (typeof renderWarehouseTables === 'function') {
-        renderWarehouseTables();
-    }
-    if (typeof updateSelectionStats === 'function') {
-        updateSelectionStats();
-    }
-}
-window.bulkTransferToCourier = bulkTransferToCourier;
-
 
 // تعريف دالة تنظيف البيانات لمنع بقاء الشحنات المحولة في جدول المخزن
 function sanitizeShipmentsData() {
@@ -3493,7 +3476,7 @@ function refreshDistributionAndWarehouseUI() {
     if (masterCb) masterCb.checked = false;
 
     if (typeof renderLogisticDistributionTable === 'function') {
-        renderLogisticDistributionTable();
+        renderLogisticDistributionTable(); // ستستبعد تلقائياً الشحنات التي حالتها 'مع المندوب'
     }
     if (typeof renderWarehouseTables === 'function') {
         renderWarehouseTables();
@@ -3507,6 +3490,10 @@ function refreshDistributionAndWarehouseUI() {
     if (typeof updateSelectionStats === 'function') {
         updateSelectionStats();
     }
+}
+
+if (typeof bulkTransferToCourier === 'function') {
+    window.bulkTransferToCourier = bulkTransferToCourier;
 }
 
 // ==========================================
