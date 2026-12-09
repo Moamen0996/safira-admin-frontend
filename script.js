@@ -1357,6 +1357,66 @@ function resetGovernorateFilter() {
     renderShipmentsTable();
 }
 
+function appendShipmentLifecycleEvent(shipment, eventName, actorName, extraMeta = {}) {
+  if (!shipment || typeof shipment !== 'object') return;
+  if (!Array.isArray(shipment.lifecycleHistory)) {
+    shipment.lifecycleHistory = [];
+  }
+  shipment.lifecycleHistory.push({
+    stage: eventName,
+    status: shipment.status || '',
+    actor: actorName || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'system'),
+    at: new Date().toISOString(),
+    ...extraMeta
+  });
+}
+
+
+
+// 1) إسناد الشحنة المرتجعة من المندوب إلى المخزن (بانتظار الاعتماد)
+function markReturnAssignedToWarehouse(shipment, receiverName = '') {
+  if (!shipment) return;
+  shipment.returnAssignedToWarehouse = true;
+  shipment.warehouseReturnStatus = 'pending';
+  shipment.warehouseApproved = false;
+  shipment.warehouseReceived = false;
+  shipment.assignedToMerchant = false;
+  shipment.returnSubmittedAt = shipment.returnSubmittedAt || new Date().toISOString();
+  if (receiverName) shipment.warehouseReceiverName = receiverName;
+
+  appendShipmentLifecycleEvent(shipment, 'return_assigned_to_warehouse', receiverName);
+}
+
+// 2) اعتماد المرتجع داخل المخزن
+function markWarehouseReturnApproved(shipment, approvedBy = '') {
+  if (!shipment) return;
+  const actor = approvedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
+  shipment.returnAssignedToWarehouse = true;
+  shipment.warehouseApproved = true;
+  shipment.warehouseReceived = true;
+  shipment.warehouseReturnStatus = 'approved';
+  shipment.warehouseApprovedAt = new Date().toISOString();
+  shipment.warehouseApprovedBy = actor;
+
+  appendShipmentLifecycleEvent(shipment, 'warehouse_return_approved', actor);
+}
+
+// 3) تسليم المرتجع للتاجر (مع الإبقاء على علامات المرتجع والاعتماد)
+function markReturnAssignedToMerchant(shipment, merchantName = '', handedBy = '') {
+  if (!shipment) return;
+  const actor = handedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
+  shipment.assignedToMerchant = true;
+  shipment.assignedToMerchantAt = new Date().toISOString();
+  shipment.assignedToMerchantBy = actor;
+  if (merchantName) shipment.merchant = shipment.merchant || merchantName;
+
+  appendShipmentLifecycleEvent(shipment, 'return_assigned_to_merchant', actor, {
+    merchant: shipment.merchant || merchantName || ''
+  });
+}
+
+
+
 
 
 // ==========================================
