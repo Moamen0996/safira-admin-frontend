@@ -4684,28 +4684,7 @@ function closeWarehouseShipmentsModal(){ document.getElementById('warehouseShipm
 
 
 
-function getWarehouseReturnRuleStatuses() {
-  const store = window.appData || (typeof appData !== "undefined" ? appData : null);
-  const rules = Array.isArray(store?.statusRules) ? store.statusRules : [];
-  const matchedStatuses = new Set();
 
-  rules.forEach(function (rule) {
-    if (!rule || typeof rule !== "object") return;
-    if (rule.enabled === false) return;
-
-    const actionVal = String(rule.warehouseAction || "").trim();
-    const isReturnToWarehouse =
-      actionVal === "return_to_warehouse" ||
-      actionVal.includes("إدخال مرتجع للمخزن");
-
-    if (isReturnToWarehouse) {
-      const statusName = String(rule.statusName || rule.status || rule.name || "").trim();
-      if (statusName) matchedStatuses.add(statusName);
-    }
-  });
-
-  return matchedStatuses;
-}
 
 function getWarehouseReturnRuleStatuses() {
   const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
