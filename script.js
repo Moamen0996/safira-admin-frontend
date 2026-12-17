@@ -5912,7 +5912,10 @@ function escapeWarehouseHtml(val) {
 }
 
 function getWarehouseReturns() {
-    const store = getWarehouseStore();
+    const store = typeof getWarehouseStore === 'function'
+        ? getWarehouseStore()
+        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+
     const allowedStatuses = typeof getWarehouseReturnRuleStatuses === 'function'
         ? getWarehouseReturnRuleStatuses()
         : new Set();
@@ -5921,7 +5924,13 @@ function getWarehouseReturns() {
         if (!s || s.isDeleted) return false;
 
         const currentStatus = String(s.status || '').trim();
-        const matchesRuleStatus = allowedStatuses.has(currentStatus);
+        const isApproved = Boolean(
+            s.warehouseApproved ||
+            s.warehouseReturnStatus === 'approved' ||
+            currentStatus === 'في المخزن'
+        );
+
+        const matchesRuleStatus = allowedStatuses.has(currentStatus) || isApproved;
 
         const hasReturnFlag = Boolean(
             s.warehouseApproved ||
@@ -5942,7 +5951,7 @@ function getWarehouseReturns() {
 
     if (mf) list = list.filter(function (s) { return s.merchant === mf; });
     if (cf) list = list.filter(function (s) { return (s.courier || s.courierName || '') === cf; });
-    if (rf) list = list.filter(function (s) { return String(s.status || '').includes(rf.replace('مؤجل 7 ايام', 'مؤجل')); });
+    if (rf) list = list.filter(function (s) { return String(s.status || '').includes(rf.replace('مؤجل', 'مؤجل 7 ايام')); });
     if (q) {
         list = list.filter(function (s) {
             return (((s.code || s.id || '') + ' ' + (s.customer || s.customerName || '') + ' ' + (s.phone || s.customerPhone || '') + ' ' + (s.merchant || '')).toLowerCase().includes(q));
@@ -5950,8 +5959,15 @@ function getWarehouseReturns() {
     }
     return list;
 }
-window.getWarehouseReturns = getWarehouseReturns;
 
+function getWarehouseReturnsSourceList() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (typeof getWarehouseReturns === 'function') {
+        const res = getWarehouseReturns();
+        if (Array.isArray(res)) return res;
+    }
+    return Array.isArray(store.shipments) ? store.shipments : [];
+}
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
