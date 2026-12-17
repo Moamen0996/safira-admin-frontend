@@ -5,8 +5,15 @@ window.addEventListener('storage', (e) => {
         location.reload();
     }
 });
- 
-window.transferredShipmentsCache = JSON.parse(localStorage.getItem('safira_transferred_cache') || '[]');  
+
+try {
+    window.transferredShipmentsCache = JSON.parse(localStorage.getItem('safira_transferred_cache') || '[]');
+    if (!Array.isArray(window.transferredShipmentsCache)) {
+        window.transferredShipmentsCache = [];
+    }
+} catch (e) {
+    window.transferredShipmentsCache = [];
+}
 
 // 1. الإعدادات والمتغيرات العامة
 // ==========================================
@@ -22,17 +29,16 @@ let deletingShipmentId = null;
 let currentTab = 'overview';
 let myChartInstance = null;
 
-let appData = {
+window.appData = window.appData || {
     users: {
-        owner: { name: "مؤمن", pass: "admin123", role: "owner" },
         merchants: [],
         couriers: [],
         merchantRequests: []
     },
     merchants: [],
     couriers: [],
-    payoutRequests: [],          
-    settlementRequests: [],      
+    payoutRequests: [],
+    settlementRequests: [],
     merchantPricing: [],
     courierPricing: [],
     cairoMerchantPricing: [],
@@ -41,15 +47,16 @@ let appData = {
     financeTransactions: [],
     chatMessages: {},
     incomes: [],
-    expenses: []
+    expenses: [],
+    staffUsers: []
 };
+let appData = window.appData;
 
-window.onload = async function() {
+window.onload = async function () {
     // 1. إظهار شاشة الترحيب وجلب البيانات السحابية فوراً وقبل أي شيء
     const splash = document.getElementById('splashScreen');
-    
+
     try {
-        // تنفيذ التحديث السحابي التلقائي للجداول والبيانات
         if (typeof loadCloudData === 'function') {
             await loadCloudData();
         }
@@ -63,10 +70,9 @@ window.onload = async function() {
         }
     }
 
-    // 3. التحقق من حالة تسجيل الدخول بعد اكتمال المزامنة
-    checkLoginState();
+    // 3. التحقق من حالة تسجيل الدخول (بدون إعادة جلب السحابة مرة تانية)
+    checkLoginState(false);
 };
-
 
 function getCurrentUserName() {
     if (typeof currentUser !== 'undefined' && currentUser) {
@@ -93,46 +99,60 @@ function getCurrentUserName() {
 }
 window.getCurrentUserName = getCurrentUserName;
 
-
-
-
-
-
 // دالة التأمين لبيانات التطبيق
 function ensureAppDataStructure() {
-    if (typeof window.appData === 'undefined' || !window.appData) {
+    if (typeof window.appData === 'undefined' || !window.appData || typeof window.appData !== 'object') {
         window.appData = {};
     }
-    appData.shipments = appData.shipments || [];
-    appData.merchants = appData.merchants || [];
-    appData.couriers = appData.couriers || [];
-    appData.payoutRequests = appData.payoutRequests || [];
-    appData.settlementRequests = appData.settlementRequests || [];
-    appData.expenses = appData.expenses || [];
-    appData.financeTransactions = appData.financeTransactions || [];
-    appData.incomes = appData.incomes || [];
+    appData = window.appData;
+    appData.users = appData.users && typeof appData.users === 'object' ? appData.users : {};
+    appData.users.merchants = Array.isArray(appData.users.merchants) ? appData.users.merchants : [];
+    appData.users.couriers = Array.isArray(appData.users.couriers) ? appData.users.couriers : [];
+    appData.users.merchantRequests = Array.isArray(appData.users.merchantRequests) ? appData.users.merchantRequests : [];
+    appData.shipments = Array.isArray(appData.shipments) ? appData.shipments : [];
+    appData.merchants = Array.isArray(appData.merchants) ? appData.merchants : [];
+    appData.couriers = Array.isArray(appData.couriers) ? appData.couriers : [];
+    appData.payoutRequests = Array.isArray(appData.payoutRequests) ? appData.payoutRequests : [];
+    appData.settlementRequests = Array.isArray(appData.settlementRequests) ? appData.settlementRequests : [];
+    appData.expenses = Array.isArray(appData.expenses) ? appData.expenses : [];
+    appData.financeTransactions = Array.isArray(appData.financeTransactions) ? appData.financeTransactions : [];
+    appData.incomes = Array.isArray(appData.incomes) ? appData.incomes : [];
+    appData.chatMessages = appData.chatMessages && typeof appData.chatMessages === 'object' ? appData.chatMessages : {};
+    appData.staffUsers = Array.isArray(appData.staffUsers) ? appData.staffUsers : [];
 }
 
 function getNestedValue(obj, path) {
-  return path.split('.').reduce((acc, part) => acc && acc[part], obj);
+    if (!obj || !path) return undefined;
+    return String(path).split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : undefined), obj);
 }
 window.getNestedValue = getNestedValue;
 
-
 // دالة الإشعارات العامة
 function showNotification(msg, type = 'success') {
+    const colorClass = type === 'success'
+        ? 'bg-emerald-600'
+        : type === 'warning'
+            ? 'bg-amber-600'
+            : type === 'info'
+                ? 'bg-blue-600'
+                : 'bg-rose-600';
+
+    const iconClass = type === 'success'
+        ? 'fa-check text-emerald-200'
+        : (type === 'warning' || type === 'info')
+            ? 'fa-circle-info'
+            : 'fa-triangle-exclamation';
+
     const notif = document.createElement('div');
-    notif.className = `fixed bottom-6 right-6 px-6 py-3 rounded-xl shadow-2xl z-50 text-xs font-bold text-white transition transform duration-300 ${type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'}`;
-    notif.innerHTML = `<i class="fa-solid ${type === 'success' ? 'fa-check text-emerald-200' : 'fa-triangle-exclamation'} ml-2"></i>${msg}`;
+    notif.className = `fixed bottom-6 right-6 px-6 py-3 rounded-xl shadow-2xl z-50 text-xs font-bold text-white transition transform duration-300 ${colorClass}`;
+    notif.innerHTML = `<i class="fa-solid ${iconClass} ml-2"></i>${msg}`;
     document.body.appendChild(notif);
     setTimeout(() => notif.remove(), 4000);
 }
 
 function generateId() {
-    return '_' + Math.random().toString(36).substr(2, 9);
+    return '_' + Math.random().toString(36).slice(2, 11);
 }
-
-
 
 async function loadCloudData() {
     if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
@@ -159,12 +179,13 @@ async function loadCloudData() {
         } catch (e) {}
 
         // 1. جلب الشحنات
-        const shipmentsRes = await fetch(`${API_BASE_URL}/shipments`).catch(() => null);
+        const shipmentsRes = await fetch(`${API_BASE_URL}/shipments`, { cache: 'no-store' }).catch(() => null);
         if (shipmentsRes && shipmentsRes.ok) {
             const data = await shipmentsRes.json();
             const list = data.shipments || data.data || data || [];
             if (Array.isArray(list) && list.length > 0) {
                 const activeShipments = list.filter(serverShipment => {
+                    if (!serverShipment) return false;
                     const sId = String(serverShipment.id || serverShipment._id || serverShipment.code || serverShipment.waybill || '').trim();
                     const isMarkedDeleted = Boolean(serverShipment.isDeleted) || (sId && deletedIdsSet.has(sId));
 
@@ -189,21 +210,20 @@ async function loadCloudData() {
                     const localMatch = (appData.shipments || []).find(loc =>
                         String(loc.id || loc._id || loc.waybill) === String(serverShipment.id || serverShipment._id || serverShipment.waybill)
                     );
-                    // لو الشحنة محلية وتم إسنادها بالفعل، نحتفظ بحالتها المحلية لكي لا تعود للمخزن
                     if (localMatch && !serverShipment.status && (localMatch.status === 'مع المندوب' || localMatch.courierAssigned)) {
-    return localMatch;
-}
+                        return localMatch;
+                    }
                     return serverShipment;
                 });
             }
         }
 
         // 2. جلب المناديب
-        const couriersRes = await fetch(`${API_BASE_URL}/couriers`).catch(() => null);
+        const couriersRes = await fetch(`${API_BASE_URL}/couriers`, { cache: 'no-store' }).catch(() => null);
         if (couriersRes && couriersRes.ok) {
             const data = await couriersRes.json();
             const list = data.couriers || data.data || data || [];
-            if (list.length > 0) {
+            if (Array.isArray(list) && list.length > 0) {
                 appData.couriers = list;
                 if (!appData.users) appData.users = {};
                 appData.users.couriers = list;
@@ -211,12 +231,14 @@ async function loadCloudData() {
         }
 
         // 3. جلب التجار (Merchants) لضمان عدم اختفاء بياناتهم
-        const merchantsRes = await fetch(`${API_BASE_URL}/merchants`).catch(() => null);
+        const merchantsRes = await fetch(`${API_BASE_URL}/merchants`, { cache: 'no-store' }).catch(() => null);
         if (merchantsRes && merchantsRes.ok) {
             const data = await merchantsRes.json();
             const list = data.merchants || data.data || data || [];
-            if (list.length > 0) {
+            if (Array.isArray(list) && list.length > 0) {
                 appData.merchants = list;
+                if (!appData.users) appData.users = {};
+                appData.users.merchants = list;
             }
         }
 
@@ -243,30 +265,31 @@ async function loadCloudData() {
 }
 window.loadCloudData = loadCloudData;
 
-
-function checkLoginState() {
+function checkLoginState(shouldFetchCloud = true) {
     const userStr = sessionStorage.getItem('safira_current_user');
+    const loginOverlay = document.getElementById('loginOverlay');
+    const mainDashboard = document.getElementById('mainDashboard');
+
     if (userStr) {
         try {
             currentUser = JSON.parse(userStr);
-            document.getElementById('loginOverlay').classList.add('hidden');
-            document.getElementById('mainDashboard').classList.remove('hidden');
-            
-            // استدعاء رندر التبويبات والبيانات فوراً لضمان ظهور كافة الصفحات
+            loginOverlay?.classList.add('hidden');
+            mainDashboard?.classList.remove('hidden');
+
             initDashboardWithRoleDetails();
-            loadCloudData();
+            if (shouldFetchCloud && typeof loadCloudData === 'function') {
+                loadCloudData();
+            }
             return;
-        } catch(e){}
+        } catch (e) {}
     }
-    document.getElementById('loginOverlay').classList.remove('hidden');
-    document.getElementById('mainDashboard').classList.add('hidden');
+    loginOverlay?.classList.remove('hidden');
+    mainDashboard?.classList.add('hidden');
 }
-
-
 
 function initDashboardWithRoleDetails() {
     if (!currentUser) return;
-    
+
     const nameEl = document.getElementById('currentLoggedInName');
     const initialEl = document.getElementById('currentLoggedInInitial');
     if (nameEl) nameEl.innerText = currentUser.name || "مستخدم النظام";
@@ -285,11 +308,10 @@ function initDashboardWithRoleDetails() {
 
     const roleKey = (currentUser.role || 'owner').toLowerCase().trim();
     const details = roleNames[roleKey] || { badge: 'موظف تشغيل', text: 'صلاحيات مخصصة' };
-    
+
     if (roleBadge) roleBadge.innerText = details.badge;
     if (roleText) roleText.innerText = details.text;
 
-    // استدعاء رندر التبويبات الأساسية لظهور كل الصفحات (التجار، الخزينة، خدمة العملاء، إلخ)
     if (typeof renderTabs === 'function') renderTabs();
     if (typeof initDashboard === 'function') initDashboard();
 }
@@ -297,28 +319,30 @@ function initDashboardWithRoleDetails() {
 function logout() {
     sessionStorage.removeItem('safira_current_user');
     currentUser = null;
-    checkLoginState();
+    checkLoginState(false);
     showNotification("تم تسجيل الخروج بنجاح", "success");
 }
 
 function initDashboard() {
     if (!currentUser) return;
-    
-    document.getElementById('currentLoggedInName').innerText = currentUser.name || "مستخدم";
-    document.getElementById('currentLoggedInInitial').innerText = (currentUser.name || "M").charAt(0);
-    
-    renderTabs();
-    renderOverviewStats();
-    renderShipmentsTable();
-    renderWarehouseTables();
-    renderCustomersList();
-    renderMerchantsSection();
-    renderCouriersSection();
-    renderFinancePage();
-    renderCourierFinancialTables();
-    renderChart();
-    loadMerchantsTable();
-    loadCouriersTable();
+
+    const nameEl = document.getElementById('currentLoggedInName');
+    const initialEl = document.getElementById('currentLoggedInInitial');
+    if (nameEl) nameEl.innerText = currentUser.name || "مستخدم";
+    if (initialEl) initialEl.innerText = (currentUser.name || "M").charAt(0);
+
+    if (typeof renderTabs === 'function') renderTabs();
+    if (typeof renderOverviewStats === 'function') renderOverviewStats();
+    if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+    if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
+    if (typeof renderCustomersList === 'function') renderCustomersList();
+    if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
+    if (typeof renderCouriersSection === 'function') renderCouriersSection();
+    if (typeof renderFinancePage === 'function') renderFinancePage();
+    if (typeof renderCourierFinancialTables === 'function') renderCourierFinancialTables();
+    if (typeof renderChart === 'function') renderChart();
+    if (typeof loadMerchantsTable === 'function') loadMerchantsTable();
+    if (typeof loadCouriersTable === 'function') loadCouriersTable();
 }
 
 // ==========================================
@@ -555,6 +579,7 @@ function renderTabs() {
     tabs.forEach(t => {
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.dataset.tab = t.id;
         const isActive = activeTab === t.id;
         btn.className = `tab-btn px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
             isActive
@@ -612,15 +637,17 @@ function switchTab(tabId, clickedButton) {
         btn.classList.add('bg-white', 'text-slate-700', 'border', 'border-slate-200');
     });
 
-    if (clickedButton) {
-        clickedButton.classList.remove('bg-white', 'text-slate-700', 'border', 'border-slate-200', 'hover:bg-slate-100');
-        clickedButton.classList.add('bg-emerald-600', 'text-white', 'shadow-md');
+    const targetBtn = clickedButton || document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
+    if (targetBtn) {
+        targetBtn.classList.remove('bg-white', 'text-slate-700', 'border', 'border-slate-200', 'hover:bg-slate-100');
+        targetBtn.classList.add('bg-emerald-600', 'text-white', 'shadow-md');
     }
 }
 
 window.handleLogin = handleLogin;
 window.renderTabs = renderTabs;
 window.switchTab = switchTab;
+
 function getStaffUsersList() {
     window.appData = window.appData || {};
     if (!Array.isArray(window.appData.staffUsers)) {
@@ -636,18 +663,18 @@ function getStaffUsersList() {
 
 function saveStaffUsersStore(list) {
     window.appData = window.appData || {};
-    window.appData.staffUsers = list;
+    window.appData.staffUsers = Array.isArray(list) ? list : [];
     try {
         const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
         localStorage.setItem('app_shipping_data', JSON.stringify({
             ...cached,
             ...window.appData,
-            staffUsers: list
+            staffUsers: window.appData.staffUsers
         }));
     } catch (e) {}
 
     if (typeof saveData === 'function') {
-        try { saveData(); } catch (e) {}
+        try { saveData(window.appData); } catch (e) {}
     }
 }
 
@@ -694,7 +721,7 @@ function resetStaffUserForm() {
 }
 
 function saveStaffUser(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
     if (!hasPermission('manage_users')) {
         if (typeof showNotification === 'function') {
             showNotification('ليس لديك صلاحية إدارة المستخدمين', 'error');
@@ -753,26 +780,39 @@ function editStaffUser(username) {
     const user = getStaffUsersList().find(u => u.username === username);
     if (!user) return;
 
-    document.getElementById('staffEditingUsername').value = user.username;
-    document.getElementById('staffFullName').value = user.name || '';
+    const editEl = document.getElementById('staffEditingUsername');
+    const nameEl = document.getElementById('staffFullName');
     const userEl = document.getElementById('staffUsername');
-    userEl.value = user.username || '';
-    userEl.disabled = true;
-    document.getElementById('staffPassword').value = user.password || '';
-    document.getElementById('staffRolePreset').value = user.role || 'custom';
-    document.getElementById('staffActive').checked = user.active !== false;
+    const passEl = document.getElementById('staffPassword');
+    const roleEl = document.getElementById('staffRolePreset');
+    const activeEl = document.getElementById('staffActive');
+    const submitBtn = document.getElementById('staffSubmitBtn');
+
+    if (editEl) editEl.value = user.username;
+    if (nameEl) nameEl.value = user.name || '';
+    if (userEl) {
+        userEl.value = user.username || '';
+        userEl.disabled = true;
+    }
+    if (passEl) passEl.value = user.password || '';
+    if (roleEl) roleEl.value = user.role || 'custom';
+    if (activeEl) activeEl.checked = user.active !== false;
 
     const tabs = Array.isArray(user.allowedTabs) ? user.allowedTabs : [];
     document.querySelectorAll('input[name="staffTab"]').forEach(cb => {
         cb.checked = tabs.includes(cb.value);
     });
 
-    document.getElementById('permDelete').checked = Boolean(user.permissions?.delete);
-    document.getElementById('permSettle').checked = Boolean(user.permissions?.settle);
-    document.getElementById('permEditRates').checked = Boolean(user.permissions?.edit_rates);
-    document.getElementById('permManageUsers').checked = Boolean(user.permissions?.manage_users);
+    const pDel = document.getElementById('permDelete');
+    const pSet = document.getElementById('permSettle');
+    const pRat = document.getElementById('permEditRates');
+    const pUsr = document.getElementById('permManageUsers');
+    if (pDel) pDel.checked = Boolean(user.permissions?.delete);
+    if (pSet) pSet.checked = Boolean(user.permissions?.settle);
+    if (pRat) pRat.checked = Boolean(user.permissions?.edit_rates);
+    if (pUsr) pUsr.checked = Boolean(user.permissions?.manage_users);
 
-    document.getElementById('staffSubmitBtn').innerHTML = '<i class="fa-solid fa-floppy-disk ml-1"></i> تحديث المستخدم';
+    if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-floppy-disk ml-1"></i> تحديث المستخدم';
 }
 
 function toggleStaffUserActive(username) {
@@ -845,31 +885,30 @@ function renderStaffUsersTable() {
     }).join('');
 }
 
-
-
-
 function renderOverviewStats() {
-    let shipments = appData.shipments || [];
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    let shipments = Array.isArray(store.shipments) ? store.shipments : [];
     if (currentUser && currentUser.role === 'merchant') {
         shipments = shipments.filter(s => s.merchant === currentUser.name);
     }
 
-    document.getElementById('statTotalShipments').innerText = shipments.length;
-    
-    const merchantsEl = document.getElementById('statTotalMerchants');
-    if (merchantsEl) merchantsEl.innerText = (appData.users?.merchants?.length || 0) + " تاجر";
-    
-    const couriersEl = document.getElementById('statTotalCouriers');
-    if (couriersEl) couriersEl.innerText = (appData.users?.couriers?.length || 0) + " مندوب";
+    const totalShipmentsEl = document.getElementById('statTotalShipments');
+    if (totalShipmentsEl) totalShipmentsEl.innerText = shipments.length;
 
-    let netProfit = shipments.reduce((acc, s) => acc + (parseFloat(s.mShip) || 0), 0);
+    const merchantsEl = document.getElementById('statTotalMerchants');
+    if (merchantsEl) merchantsEl.innerText = (store.users?.merchants?.length || store.merchants?.length || 0) + " تاجر";
+
+    const couriersEl = document.getElementById('statTotalCouriers');
+    if (couriersEl) couriersEl.innerText = (store.users?.couriers?.length || store.couriers?.length || 0) + " مندوب";
+
+    const netProfit = shipments.reduce((acc, s) => acc + (parseFloat(s.mShip) || 0), 0);
     const netProfitEl = document.getElementById('statNetProfit');
     if (netProfitEl) netProfitEl.innerText = netProfit + " ج.م";
 }
 
 function renderChart() {
     const ctx = document.getElementById('adminChart');
-    if (!ctx) return;
+    if (!ctx || typeof Chart === 'undefined') return;
     if (myChartInstance) myChartInstance.destroy();
 
     myChartInstance = new Chart(ctx, {
@@ -979,7 +1018,9 @@ function renderShipmentsTable() {
     }
 
     const fragment = document.createDocumentFragment();
-    const canDelete = Boolean(activeUser && (activeUser.role === 'owner' || activeUser.role === 'admin'));
+    const canDelete = (typeof hasPermission === 'function')
+        ? hasPermission('delete')
+        : Boolean(activeUser && (activeUser.role === 'owner' || activeUser.role === 'admin'));
 
     for (let i = 0; i < shipments.length; i++) {
         const s = shipments[i];
@@ -1222,146 +1263,175 @@ function renderShipmentsTableData(list) {
 window.renderShipmentsTable = renderShipmentsTable;
 window.renderShipmentsTableData = renderShipmentsTableData;
 
-
 // دالة فتح تفاصيل الشحنة والأوردر عند النقر عليه - نسخة دورة الشحنة الكاملة
-window.openShipmentDetailsModal = async function(waybillId) {
-    let shipment = (appData.shipments || []).find(s => (s.waybill === waybillId || s.id == waybillId));
-    if (!shipment) {
+window.openShipmentDetailsModal = async function (waybillId) {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const targetKey = String(waybillId ?? '').trim();
+
+    let shipment = (store.shipments || []).find(s =>
+        s && (
+            String(s.waybill || '') === targetKey ||
+            String(s.id || '') === targetKey ||
+            String(s._id || '') === targetKey ||
+            String(s.code || '') === targetKey
+        )
+    );
+
+    if (!shipment && targetKey) {
         try {
-            const r = await fetch(`${API_BASE_URL}/shipments?id=${waybillId}`);
+            const r = await fetch(`${API_BASE_URL}/shipments?id=${encodeURIComponent(targetKey)}`);
             const d = await r.json();
-            if (d && (d.waybill || d.id)) shipment = d;
-        } catch(e) {}
+            if (d && (d.waybill || d.id || d._id)) shipment = d;
+        } catch (e) {}
     }
+
     if (!shipment) {
-        showNotification("عذراً، بيانات الشحنة غير متوفرة", "error");
+        if (typeof showNotification === 'function') {
+            showNotification("عذراً، بيانات الشحنة غير متوفرة", "error");
+        }
         return;
     }
 
-    let modalId = 'shipmentDetailsModal';
-    let existingModal = document.getElementById(modalId);
+    const modalId = 'shipmentDetailsModal';
+    const existingModal = document.getElementById(modalId);
     if (existingModal) existingModal.remove();
 
-    let detailedAddr = shipment.address || shipment.detailedAddress || shipment.newDetailedAddress || '-';
-    let regionVal = shipment.region || shipment.area || shipment.zone || '-';
-    let notesVal = shipment.notes || shipment.note || shipment.remarks || '-';
-    let statusReason = shipment.statusReason || shipment.statusNote || shipment.returnReason || shipment.rejectReason || shipment.deliveryNote || shipment.customerFeedback || shipment.customerOpinion || '';
-    let curStatus = shipment.status || 'قيد الدفع والتوصيل';
-    let isReturned = curStatus.includes('مرتجع') || curStatus.includes('رفض') || curStatus.includes('ملغي');
-    let isDelivered = curStatus.includes('تم التسليم');
+    const esc = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const detailedAddr = shipment.address || shipment.detailedAddress || shipment.newDetailedAddress || '-';
+    const regionVal = shipment.region || shipment.area || shipment.zone || '-';
+    const notesVal = shipment.notes || shipment.note || shipment.remarks || '-';
+    const statusReason = shipment.statusReason || shipment.statusNote || shipment.returnReason || shipment.rejectReason || shipment.deliveryNote || shipment.customerFeedback || shipment.customerOpinion || '';
+    const curStatus = String(shipment.status || 'قيد الدفع والتوصيل');
+    const isReturned = curStatus.includes('مرتجع') || curStatus.includes('رفض') || curStatus.includes('ملغي');
+    const isDelivered = curStatus.includes('تم التسليم');
 
     // ===== helpers =====
-    const fmt = (v) => v ? v : '—';
     const fmtDate = (v) => {
         if (!v) return '—';
-        try { return new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }); } catch(e){ return v; }
+        try { return new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }); } catch (e) { return String(v); }
     };
     const who = (v, fallback) => v || fallback || 'النظام / الإدارة';
     const money = (v) => (Number(v || 0)).toLocaleString('ar-EG') + ' ج.م';
 
     // ===== المحاولات =====
-    // لو عندك history هنطلع المحاولات منه، لو لا هنبنيها من الحقول القديمة
-    let history = shipment.history || shipment.logs || shipment.timeline || [];
-    let attempts = shipment.attempts || [];
+    let history = Array.isArray(shipment.history)
+        ? [...shipment.history]
+        : Array.isArray(shipment.logs)
+            ? [...shipment.logs]
+            : Array.isArray(shipment.timeline)
+                ? [...shipment.timeline]
+                : [];
+    let attempts = Array.isArray(shipment.attempts) ? [...shipment.attempts] : [];
+
     // بانر المحذوفة
-let deletedBanner = '';
-if (shipment.isDeleted) {
-    deletedBanner = `<div style="background:#ffe4e6;color:#be123c;padding:10px 12px;border-radius:12px;font-weight:bold;margin:10px 0">⛔ شحنة محذوفة - حذفها: ${shipment.deletedBy || ''} - بتاريخ: ${shipment.deletedAt ? new Date(shipment.deletedAt).toLocaleString('ar-EG') : ''} - السبب: ${shipment.deleteReason || ''} <button onclick="restoreShipment('${shipment.waybill || shipment.id}')" style="background:#059669;color:#fff;padding:4px 10px;border-radius:8px;margin-right:8px;border:none;cursor:pointer">استرجاع</button></div>`;
-}
-if (shipment.isDeleted && !history.some(h => h.action === 'حذف الشحنة')) {
-    history.push({ date: shipment.deletedAt, action: 'حذف الشحنة', from: shipment.status, to: 'محذوفة', by: shipment.deletedBy, note: shipment.deleteReason });
-}
-    if (!attempts.length && history.length) {
-        attempts = history.filter(h => (h.type === 'attempt' || (h.status && h.status.includes('محاولة')) || h.action === 'attempt')).map((h,i)=>({
-            n: i+1, date: h.date || h.at || h.createdAt, status: h.status || h.to || h.action, note: h.note || h.reason || h.statusNote || ''
-        }));
+    const shipmentUniqueId = shipment.waybill || shipment.id || shipment._id || '';
+    let deletedBanner = '';
+    if (shipment.isDeleted) {
+        deletedBanner = `<div style="background:#ffe4e6;color:#be123c;padding:10px 12px;border-radius:12px;font-weight:bold;margin:10px 0">⛔ شحنة محذوفة - حذفها: ${esc(shipment.deletedBy || '')} - بتاريخ: ${shipment.deletedAt ? esc(fmtDate(shipment.deletedAt)) : ''} - السبب: ${esc(shipment.deleteReason || '')} <button type="button" onclick="if(typeof restoreShipment==='function')restoreShipment('${esc(shipmentUniqueId)}')" style="background:#059669;color:#fff;padding:4px 10px;border-radius:8px;margin-right:8px;border:none;cursor:pointer">استرجاع</button></div>`;
     }
-    // fallback: لو مفيش attempts بس فيه محاولة واحدة مسجلة في الحالة
+    if (shipment.isDeleted && !history.some(h => h && h.action === 'حذف الشحنة')) {
+        history.push({ date: shipment.deletedAt, action: 'حذف الشحنة', from: shipment.status, to: 'محذوفة', by: shipment.deletedBy, note: shipment.deleteReason });
+    }
+    if (!attempts.length && history.length) {
+        attempts = history
+            .filter(h => h && (h.type === 'attempt' || (h.status && String(h.status).includes('محاولة')) || h.action === 'attempt'))
+            .map((h, i) => ({
+                n: i + 1,
+                date: h.date || h.at || h.createdAt,
+                status: h.status || h.to || h.action,
+                note: h.note || h.reason || h.statusNote || ''
+            }));
+    }
     if (!attempts.length && shipment.attemptCount) {
         attempts = [{ n: 1, date: shipment.lastAttemptAt || shipment.deliveryDate, status: curStatus, note: statusReason }];
     }
     const attemptsCount = attempts.length || shipment.attemptCount || shipment.tries || 0;
 
     // ===== دورة الشحنة - Timeline =====
-    // بنبنيها من الحقول اللي عندك، ولو history موجود بنكمله بيه
     const steps = [
         { label: 'إنشاء الشحنة / إسناد للتطبيق', date: shipment.date || shipment.createdAt || shipment.addedAt, who: who(shipment.addedBy || shipment.creator, 'الإدارة'), done: !!(shipment.date || shipment.createdAt), icon: 'fa-file-circle-plus', desc: 'اتعملت واتسندت للتطبيق' },
         { label: 'اعتماد الشحنة / إسناد للمندوب', date: shipment.approvedAt || shipment.assignedAt || shipment.courierAssignedAt, who: who(shipment.approvedBy || shipment.assignedBy, 'الإدارة'), done: !!(shipment.courier || shipment.approvedAt || shipment.assignedAt), icon: 'fa-user-check', desc: shipment.courier ? `اتسندت للمندوب: ${shipment.courier}` : 'لسه متسندتش لمندوب' },
         { label: 'استلام المندوب للشحنة', date: shipment.courierReceivedAt || shipment.courierPickupAt || shipment.assignedAt, who: shipment.courier || 'بدون مندوب', done: !!(shipment.courierReceivedAt || shipment.courierPickupAt || shipment.courier), icon: 'fa-truck-fast', desc: shipment.courier ? `المندوب ${shipment.courier} استلمها` : 'المندوب لسه مستلمش' },
-        { label: `المحاولات (${attemptsCount})`, date: shipment.lastAttemptAt || (attempts.length ? attempts[attempts.length-1].date : null), who: shipment.courier || 'المندوب', done: attemptsCount > 0, icon: 'fa-phone', desc: attemptsCount > 0 ? `اتحاول عليها ${attemptsCount} مرة` : 'مفيش محاولات مسجلة' },
+        { label: `المحاولات (${attemptsCount})`, date: shipment.lastAttemptAt || (attempts.length ? attempts[attempts.length - 1].date : null), who: shipment.courier || 'المندوب', done: attemptsCount > 0, icon: 'fa-phone', desc: attemptsCount > 0 ? `اتحاول عليها ${attemptsCount} مرة` : 'مفيش محاولات مسجلة' },
         { label: isReturned ? 'مرتجع / رفض الاستلام' : 'تم التسليم', date: isReturned ? (shipment.returnDate || shipment.returnedAt || shipment.courierReturnedAt) : shipment.deliveryDate, who: shipment.courier || 'المندوب', done: !!(isReturned || isDelivered), icon: isReturned ? 'fa-rotate-left' : 'fa-circle-check', desc: isReturned ? (shipment.returnReason || statusReason || 'مرتجع') : (shipment.deliveryDate ? `اتسلمت - ${shipment.paymentMethod || shipment.payMethod || 'طريقة التحصيل غير مسجلة'}` : 'لسه متسلمتش') },
         { label: 'تسليم المندوب للشركة (المخزن)', date: shipment.courierReturnedAt || shipment.warehouseReceivedAt || shipment.returnToWarehouseAt, who: shipment.courier || 'المندوب', done: !!(shipment.courierReturnedAt || shipment.warehouseReceivedAt || shipment.warehouseApprovedAt), icon: 'fa-warehouse', desc: 'المندوب سلم المرتجع للمخزن' },
         { label: 'اعتماد المرتجع في المخزن', date: shipment.warehouseApprovedAt || shipment.returnApprovedAt, who: who(shipment.warehouseApprovedBy || shipment.returnApprovedBy, ''), done: !!(shipment.warehouseApprovedAt || shipment.returnApprovedAt || shipment.warehouseApproved), icon: 'fa-stamp', desc: shipment.warehouseApproved ? 'تم اعتماد المرتجع' : 'لسه متعتمدش في المخزن' },
         { label: 'تسليم المرتجع للتاجر', date: shipment.merchantHandoverAt || shipment.deliveredToMerchantAt || shipment.returnToMerchantAt, who: who(shipment.merchantHandoverBy || shipment.returnedToMerchantBy, ''), done: !!(shipment.merchantHandoverAt || shipment.deliveredToMerchantAt), icon: 'fa-store', desc: 'اتسلمت للتاجر' },
         { label: 'اعتماد استلام التاجر', date: shipment.merchantReceivedAt || shipment.merchantApprovedAt, who: who(shipment.merchantReceivedBy || shipment.merchantApprovedBy, 'التاجر'), done: !!(shipment.merchantReceivedAt || shipment.merchantApprovedAt || shipment.merchantConfirmed), icon: 'fa-handshake', desc: 'التاجر أكد استلام المرتجع' },
-   ...(shipment.isDeleted ? [{label: '⛔ حذف الشحنة', date: shipment.deletedAt, who: shipment.deletedBy || 'الإدارة', done: true, note: shipment.deleteReason || ''}] : []),
-    
+        ...(shipment.isDeleted ? [{ label: '⛔ حذف الشحنة', date: shipment.deletedAt, who: shipment.deletedBy || 'الإدارة', done: true, icon: 'fa-trash', desc: shipment.deleteReason || '' }] : [])
     ];
 
     const timelineHTML = steps.map((st, i) => `
         <div class="flex gap-3 relative">
-            ${i < steps.length-1 ? `<div class="absolute right-[13px] top-7 bottom-0 w-0.5 ${st.done ? 'bg-emerald-300' : 'bg-slate-200'}"></div>` : ''}
+            ${i < steps.length - 1 ? `<div class="absolute right-[13px] top-7 bottom-0 w-0.5 ${st.done ? 'bg-emerald-300' : 'bg-slate-200'}"></div>` : ''}
             <div class="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[11px] z-10 ${st.done ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-400'}">
                 <i class="fa-solid ${st.done ? 'fa-check' : st.icon}"></i>
             </div>
             <div class="flex-1 pb-4 ${st.done ? '' : 'opacity-50'}">
                 <div class="flex justify-between items-start gap-2">
-                    <span class="font-bold text-slate-800">${st.label}</span>
-                    <span class="text-[10px] text-slate-400 whitespace-nowrap">${st.date ? fmtDate(st.date) : 'لم يحدث بعد'}</span>
+                    <span class="font-bold text-slate-800">${esc(st.label)}</span>
+                    <span class="text-[10px] text-slate-400 whitespace-nowrap">${st.date ? esc(fmtDate(st.date)) : 'لم يحدث بعد'}</span>
                 </div>
-                <div class="text-slate-500 mt-0.5">${st.desc} • <b class="text-slate-700">${st.who}</b></div>
+                <div class="text-slate-500 mt-0.5">${esc(st.desc)} • <b class="text-slate-700">${esc(st.who)}</b></div>
             </div>
         </div>
     `).join('');
 
     const attemptsHTML = attempts.length ? attempts.map(a => `
         <div class="flex justify-between items-center bg-white border rounded-xl px-3 py-2">
-            <span class="font-bold">محاولة ${a.n}</span>
-            <span class="text-slate-500">${fmtDate(a.date)}</span>
-            <span class="font-bold text-amber-700">${a.status || '-'}</span>
-            <span class="text-slate-600 flex-1 text-right mr-2">${a.note || ''}</span>
+            <span class="font-bold">محاولة ${esc(a.n)}</span>
+            <span class="text-slate-500">${esc(fmtDate(a.date))}</span>
+            <span class="font-bold text-amber-700">${esc(a.status || '-')}</span>
+            <span class="text-slate-600 flex-1 text-right mr-2">${esc(a.note || '')}</span>
         </div>
     `).join('') : `<div class="text-center text-slate-400 py-2">لا توجد محاولات مسجلة - هيتحسب من أول تغيير حالة بعد كده</div>`;
 
     // ===== الفلوس والخصم =====
-    const payMethod = shipment.paymentMethod || shipment.payMethod || shipment.collectionMethod || (isDelivered ? 'غير مسجل' : '-');
-    const hasDeduction = Number(shipment.deduction || shipment.discount || shipment.penalty || 0) > 0;
+    const payMethod = String(shipment.paymentMethod || shipment.payMethod || shipment.collectionMethod || (isDelivered ? 'غير مسجل' : '-'));
     const deductionAmt = Number(shipment.deduction || shipment.discount || shipment.penalty || 0);
+    const hasDeduction = deductionAmt > 0;
     const deductionReason = shipment.deductionReason || shipment.deductionNote || '';
+    const shipmentSaveId = shipment.id || shipment._id || shipment.waybill || '';
 
     const modalHTML = `
         <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
             <div class="bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-6 space-y-4 border max-h-[90vh] overflow-y-auto text-xs">
-${deletedBanner}
-                
+                ${deletedBanner}
+
                 <div class="flex justify-between items-center border-b pb-3">
                     <div class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                        <i class="fa-solid fa-file-invoice text-safira-600"></i> تفاصيل الشحنة رقم: <span class="text-safira-600">${shipment.waybill || shipment.code || shipment.id || '-'}</span>
+                        <i class="fa-solid fa-file-invoice text-safira-600"></i> تفاصيل الشحنة رقم: <span class="text-safira-600">${esc(shipment.waybill || shipment.code || shipment.id || '-')}</span>
                         <span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full text-[10px]">${attemptsCount ? `عدد المحاولات: ${attemptsCount}` : 'بدون محاولات'}</span>
                     </div>
-                    <button onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg"><i class="fa-solid fa-xmark"></i></button>
+                    <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg"><i class="fa-solid fa-xmark"></i></button>
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">
-                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">اسم العميل</span><span class="font-bold text-slate-800 text-sm">${shipment.customer || shipment.clientName || 'غير محدد'}</span></div>
-                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">رقم الهاتف</span><span class="font-bold text-slate-800 text-sm" dir="ltr">${shipment.phone || shipment.clientPhone || 'غير محدد'}</span></div>
-                    <div class="bg-slate-50 p-3 rounded-xl border col-span-2"><span class="text-slate-400 block mb-1">المحافظة / المنطقة</span><span class="font-bold text-slate-800">${shipment.city || '-'} - ${regionVal}</span><span class="text-slate-400 block mt-1">العنوان التفصيلي</span><span class="font-bold text-slate-800">${detailedAddr}</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">اسم العميل</span><span class="font-bold text-slate-800 text-sm">${esc(shipment.customer || shipment.clientName || 'غير محدد')}</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">رقم الهاتف</span><span class="font-bold text-slate-800 text-sm" dir="ltr">${esc(shipment.phone || shipment.clientPhone || 'غير محدد')}</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border col-span-2"><span class="text-slate-400 block mb-1">المحافظة / المنطقة</span><span class="font-bold text-slate-800">${esc(shipment.city || '-')} - ${esc(regionVal)}</span><span class="text-slate-400 block mt-1">العنوان التفصيلي</span><span class="font-bold text-slate-800">${esc(detailedAddr)}</span></div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">
-                    <div class="bg-amber-50 p-3 rounded-xl border border-amber-200"><span class="text-amber-700 block mb-1">التاجر / المتجر</span><span class="font-bold text-slate-800">${shipment.customMerchant || shipment.merchant || 'غير محدد'}</span></div>
-                    <div class="bg-blue-50 p-3 rounded-xl border border-blue-200"><span class="text-blue-700 block mb-1">تمت الإضافة بواسطة</span><span class="font-bold text-slate-800">${shipment.addedBy || shipment.creator || 'النظام / الإدارة'}</span></div>
+                    <div class="bg-amber-50 p-3 rounded-xl border border-amber-200"><span class="text-amber-700 block mb-1">التاجر / المتجر</span><span class="font-bold text-slate-800">${esc(shipment.customMerchant || shipment.merchant?.name || shipment.merchant || 'غير محدد')}</span></div>
+                    <div class="bg-blue-50 p-3 rounded-xl border border-blue-200"><span class="text-blue-700 block mb-1">تمت الإضافة بواسطة</span><span class="font-bold text-slate-800">${esc(shipment.addedBy || shipment.creator || 'النظام / الإدارة')}</span></div>
                 </div>
 
-                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200"><span class="text-amber-700 block mb-1 font-bold">📝 ملاحظات الشحنة</span><span class="font-bold text-slate-800">${notesVal}</span></div>
+                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200"><span class="text-amber-700 block mb-1 font-bold">📝 ملاحظات الشحنة</span><span class="font-bold text-slate-800">${esc(notesVal)}</span></div>
 
                 <div class="grid grid-cols-3 gap-3">
-                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">حالة الشحنة</span><span class="font-bold text-safira-600">${curStatus}</span></div>
-                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">تاريخ ووقت الإضافة</span><span class="font-bold text-slate-800">${shipment.date || shipment.createdAt || 'وقت سابق'}</span></div>
-                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">تاريخ التسليم والمندوب</span><span class="font-bold text-slate-800">${shipment.deliveryDate || 'لم تسلم بعد'} (${shipment.courier || 'بدون مندوب'})</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">حالة الشحنة</span><span class="font-bold text-safira-600">${esc(curStatus)}</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">تاريخ ووقت الإضافة</span><span class="font-bold text-slate-800">${esc(shipment.date || shipment.createdAt || 'وقت سابق')}</span></div>
+                    <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">تاريخ التسليم والمندوب</span><span class="font-bold text-slate-800">${esc(shipment.deliveryDate || 'لم تسلم بعد')} (${esc(shipment.courier || 'بدون مندوب')})</span></div>
                 </div>
 
-                <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">${isReturned ? '❌ سبب المرتجع / الرفض' : isDelivered ? '⭐ رأي العميل' : '💬 ملاحظة الحالة'}</span><span class="font-bold ${isReturned ? 'text-rose-600' : isDelivered ? 'text-emerald-700' : 'text-slate-800'}">${statusReason || '- لا يوجد سبب مسجل -'}</span></div>
+                <div class="bg-slate-50 p-3 rounded-xl border"><span class="text-slate-400 block mb-1">${isReturned ? '❌ سبب المرتجع / الرفض' : isDelivered ? '⭐ رأي العميل' : '💬 ملاحظة الحالة'}</span><span class="font-bold ${isReturned ? 'text-rose-600' : isDelivered ? 'text-emerald-700' : 'text-slate-800'}">${esc(statusReason || '- لا يوجد سبب مسجل -')}</span></div>
 
                 <!-- ===== دورة الشحنة الكاملة ===== -->
                 <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-1">
@@ -1391,7 +1461,7 @@ ${deletedBanner}
                         </select>
                     </div>
                     <div><label id="statusReasonLabel-${modalId}" class="block text-slate-500 mb-1">${isDelivered ? 'رأي العميل (ايه رأيه في المنتج / الخدمة؟)' : isReturned ? 'سبب المرتجع / الرفض (ليه رجع؟)' : 'ملاحظة الحالة / سبب التغيير'}</label>
-                        <textarea id="statusReasonInput-${modalId}" rows="2" placeholder="${isDelivered ? 'مثال: عجبه المنتج، عايز يطلب تاني...' : isReturned ? 'مثال: العميل مش بيرد، العنوان غلط، رفض يدفع...' : 'اكتب سبب تغيير الحالة...'}" class="w-full bg-white border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800">${statusReason}</textarea>
+                        <textarea id="statusReasonInput-${modalId}" rows="2" placeholder="${isDelivered ? 'مثال: عجبه المنتج، عايز يطلب تاني...' : isReturned ? 'مثال: العميل مش بيرد، العنوان غلط، رفض يدفع...' : 'اكتب سبب تغيير الحالة...'}" class="w-full bg-white border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800">${esc(statusReason)}</textarea>
                     </div>
                     ${isDelivered ? `
                     <div class="grid grid-cols-2 gap-3">
@@ -1407,18 +1477,18 @@ ${deletedBanner}
                             <input id="deduction-${modalId}" type="number" value="${deductionAmt}" class="w-full bg-white border border-slate-300 rounded-xl p-2.5 font-bold" placeholder="0" />
                         </div>
                     </div>` : ''}
-                    <button onclick="saveShipmentStatusWithReason('${shipment.id || shipment._id}', '${modalId}')" class="w-full bg-safira-600 hover:bg-safira-700 text-white font-bold py-2.5 rounded-xl transition">حفظ الحالة + السبب</button>
+                    <button type="button" onclick="saveShipmentStatusWithReason('${esc(shipmentSaveId)}', '${modalId}')" class="w-full bg-safira-600 hover:bg-safira-700 text-white font-bold py-2.5 rounded-xl transition">حفظ الحالة + السبب</button>
                     <div class="text-[10px] text-slate-400 text-center">حفظ الحالة هيسجل تلقائي في دورة الشحنة: التاريخ + مين + من ايه لـ ايه</div>
                 </div>
 
                 <!-- ===== الأسعار + التحصيل + الخصم ===== -->
                 <div class="bg-emerald-50 p-3.5 rounded-2xl border border-emerald-200 grid grid-cols-3 gap-3 text-center">
-                    <div><span class="text-slate-500 block text-[10px]">مبلغ الشحنة المطلوبة</span><span class="font-bold text-emerald-700 text-sm">${shipment.amount || shipment.cod || shipment.total || 0} ج.م</span><span class="block text-[10px] text-slate-500 mt-1">طريقة التحصيل: <b class="text-slate-800">${payMethod}</b></span></div>
-                    <div><span class="text-slate-500 block text-[10px]">شحن التاجر</span><span class="font-bold text-blue-700 text-sm">${shipment.ship || shipment.mShip || shipment.shippingFee || 0} ج.م</span><span class="block text-[10px] mt-1 ${hasDeduction ? 'text-rose-600 font-bold' : 'text-slate-400'}">${hasDeduction ? `اتخصم: ${money(deductionAmt)}` : 'مفيش خصم'}</span></div>
-                    <div><span class="text-slate-500 block text-[10px]">صافي مستحق التاجر</span><span class="font-bold text-slate-800 text-sm">${(Number(shipment.amount || shipment.cod || shipment.total || 0) - Number(shipment.ship || shipment.mShip || 0) - deductionAmt)} ج.م</span><span class="block text-[10px] text-slate-500 mt-1">${deductionReason ? `سبب الخصم: ${deductionReason}` : ''}</span></div>
+                    <div><span class="text-slate-500 block text-[10px]">مبلغ الشحنة المطلوبة</span><span class="font-bold text-emerald-700 text-sm">${Number(shipment.amount || shipment.cod || shipment.total || 0)} ج.م</span><span class="block text-[10px] text-slate-500 mt-1">طريقة التحصيل: <b class="text-slate-800">${esc(payMethod)}</b></span></div>
+                    <div><span class="text-slate-500 block text-[10px]">شحن التاجر</span><span class="font-bold text-blue-700 text-sm">${Number(shipment.ship || shipment.mShip || shipment.shippingFee || 0)} ج.م</span><span class="block text-[10px] mt-1 ${hasDeduction ? 'text-rose-600 font-bold' : 'text-slate-400'}">${hasDeduction ? `اتخصم: ${money(deductionAmt)}` : 'مفيش خصم'}</span></div>
+                    <div><span class="text-slate-500 block text-[10px]">صافي مستحق التاجر</span><span class="font-bold text-slate-800 text-sm">${(Number(shipment.amount || shipment.cod || shipment.total || 0) - Number(shipment.ship || shipment.mShip || 0) - deductionAmt)} ج.م</span><span class="block text-[10px] text-slate-500 mt-1">${deductionReason ? `سبب الخصم: ${esc(deductionReason)}` : ''}</span></div>
                 </div>
 
-                <div class="flex justify-end pt-2"><button onclick="document.getElementById('${modalId}').remove()" class="bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold">إغلاق</button></div>
+                <div class="flex justify-end pt-2"><button type="button" onclick="document.getElementById('${modalId}').remove()" class="bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold">إغلاق</button></div>
             </div>
         </div>
     `;
@@ -1426,7 +1496,7 @@ ${deletedBanner}
 };
 
 // يغير لابل خانة السبب حسب الحالة المختارة
-window.updateStatusReasonLabel = function(modalId) {
+window.updateStatusReasonLabel = function (modalId) {
     const sel = document.getElementById('statusSelect-' + modalId);
     const label = document.getElementById('statusReasonLabel-' + modalId);
     const input = document.getElementById('statusReasonInput-' + modalId);
@@ -1444,68 +1514,121 @@ window.updateStatusReasonLabel = function(modalId) {
     }
 };
 
-// حفظ الحالة + السبب
-window.saveShipmentStatusWithReason = async function(shipmentId, modalId) {
+// حفظ الحالة + السبب + طريقة التحصيل والخصم + سجل الدورة
+window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     const sel = document.getElementById('statusSelect-' + modalId);
     const reasonInput = document.getElementById('statusReasonInput-' + modalId);
+    const payMethodEl = document.getElementById('payMethod-' + modalId);
+    const deductionEl = document.getElementById('deduction-' + modalId);
     if (!sel) return;
+
     const newStatus = sel.value;
     const reason = reasonInput ? reasonInput.value.trim() : '';
     if ((newStatus === 'مرتجع' || newStatus === 'رفض الاستلام' || newStatus === 'ملغي') && !reason) {
-        showNotification('لازم تكتب سبب المرتجع / الرفض', 'error');
+        if (typeof showNotification === 'function') {
+            showNotification('لازم تكتب سبب المرتجع / الرفض', 'error');
+        }
         return;
     }
-    const s = (appData.shipments || []).find(x => (x.id == shipmentId || x._id == shipmentId));
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const targetKey = String(shipmentId ?? '').trim();
+    const s = (store.shipments || []).find(x =>
+        x && (
+            String(x.id || '') === targetKey ||
+            String(x._id || '') === targetKey ||
+            String(x.waybill || '') === targetKey ||
+            String(x.code || '') === targetKey
+        )
+    );
     if (!s) return;
+
+    const oldStatus = s.status || '';
+    const actor = (typeof getCurrentUserName === 'function') ? getCurrentUserName() : 'الإدارة';
+
     s.status = newStatus;
     s.statusReason = reason;
     s.statusNote = reason;
-    if (newStatus === 'مرتجع' || newStatus === 'رفض الاستلام') s.returnReason = reason;
-    if (newStatus === 'تم التسليم') { s.customerFeedback = reason; s.customerOpinion = reason; s.deliveryNote = reason; s.deliveryDate = new Date().toLocaleString('ar-EG'); }
-    // حفظ سحابي لو موجود
-    try {
-        if (typeof API_BASE_URL !== 'undefined') {
-            await fetch(`${API_BASE_URL}/shipments/${s._id || s.id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(s) });
-        }
-    } catch(e) {}
-    try { localStorage.setItem('safira_app_data', JSON.stringify(appData)); } catch(e) {}
-    document.getElementById(modalId).remove();
-    if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
-    if (typeof renderLogisticDistributionTable === 'function') renderLogisticDistributionTable();
-    showNotification('تم تحديث الحالة + السبب بنجاح', 'success');
-};
-
-
-
-function genericTableFilter(searchInputId, dateFromId, dateToId, data, fields, renderCallback) {
-  const query = (document.getElementById(searchInputId)?.value || '').toLowerCase().trim();
-  const dateFrom = document.getElementById(dateFromId)?.value || '';
-  const dateTo = document.getElementById(dateToId)?.value || '';
-
-  const filtered = (data || []).filter(item => {
-    // البحث - بيحول اي قيمة لنص الاول عشان لو merchant object ميضربش
-    let matchQuery = true;
-    if (query) {
-      matchQuery = fields.some(field => {
-        let val = getNestedValue(item, field);
-        if (val === null || val === undefined) return false;
-        if (typeof val === 'object') val = val.name || val.username || JSON.stringify(val);
-        return String(val).toLowerCase().includes(query);
-      });
+    if (newStatus === 'مرتجع' || newStatus === 'رفض الاستلام') {
+        s.returnReason = reason;
+        s.returnDate = new Date().toISOString();
+    }
+    if (newStatus === 'تم التسليم') {
+        s.customerFeedback = reason;
+        s.customerOpinion = reason;
+        s.deliveryNote = reason;
+        s.deliveryDate = new Date().toLocaleString('ar-EG');
+    }
+    if (payMethodEl && payMethodEl.value) {
+        s.paymentMethod = payMethodEl.value;
+        s.payMethod = payMethodEl.value;
+    }
+    if (deductionEl && deductionEl.value !== '') {
+        s.deduction = Number(deductionEl.value) || 0;
     }
 
-    // التاريخ
-    let matchDate = true;
-    const itemDate = (item.date || item.createdAt || '').toString().slice(0, 10);
-    if (dateFrom && itemDate < dateFrom) matchDate = false;
-    if (dateTo && itemDate > dateTo) matchDate = false;
+    if (!Array.isArray(s.history)) s.history = [];
+    s.history.push({
+        date: new Date().toISOString(),
+        action: 'تغيير الحالة',
+        from: oldStatus,
+        to: newStatus,
+        by: actor,
+        note: reason
+    });
 
-    return matchQuery && matchDate;
-  });
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(s, 'تغيير الحالة', actor, { from: oldStatus, to: newStatus, note: reason });
+    }
 
-  renderCallback(filtered);
+    // حفظ سحابي لو موجود
+    try {
+        if (typeof API_BASE_URL !== 'undefined' && (s._id || s.id)) {
+            await fetch(`${API_BASE_URL}/shipments/${encodeURIComponent(s._id || s.id)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(s)
+            });
+        }
+    } catch (e) {}
+
+    try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') {
+        try { saveData(store); } catch (e) {}
+    }
+
+    document.getElementById(modalId)?.remove();
+    if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+    if (typeof renderLogisticDistributionTable === 'function') renderLogisticDistributionTable();
+    if (typeof showNotification === 'function') showNotification('تم تحديث الحالة + السبب بنجاح', 'success');
+};
+
+function genericTableFilter(searchInputId, dateFromId, dateToId, data, fields, renderCallback) {
+    const query = (document.getElementById(searchInputId)?.value || '').toLowerCase().trim();
+    const dateFrom = document.getElementById(dateFromId)?.value || '';
+    const dateTo = document.getElementById(dateToId)?.value || '';
+
+    const filtered = (data || []).filter(item => {
+        let matchQuery = true;
+        if (query) {
+            matchQuery = fields.some(field => {
+                let val = getNestedValue(item, field);
+                if (val === null || val === undefined) return false;
+                if (typeof val === 'object') val = val.name || val.username || JSON.stringify(val);
+                return String(val).toLowerCase().includes(query);
+            });
+        }
+
+        let matchDate = true;
+        const itemDate = (item.date || item.createdAt || '').toString().slice(0, 10);
+        if (dateFrom && itemDate < dateFrom) matchDate = false;
+        if (dateTo && itemDate > dateTo) matchDate = false;
+
+        return matchQuery && matchDate;
+    });
+
+    renderCallback(filtered);
 }
-
 
 // ==========================================
 // أدوات مساعدة للبحث، التدقيق، وسجل حركة الشحنة
@@ -1542,7 +1665,6 @@ function appendShipmentLifecycleEvent(shipment, eventName, actorName, extraMeta 
         ...extraMeta
     });
 }
-
 // ==========================================
 // فلترة وإعادة ضبط جدول الشحنات والمحافظات
 // ==========================================
@@ -1595,8 +1717,10 @@ function filterShipmentsTable() {
         let matchQuery = true;
         if (query) {
             matchQuery = searchFields.some(field => {
-                const val = getNestedFieldValue(item, field);
-                return String(val).toLowerCase().includes(query);
+                const val = typeof getNestedFieldValue === 'function'
+                    ? getNestedFieldValue(item, field)
+                    : (typeof getNestedValue === 'function' ? getNestedValue(item, field) : '');
+                return String(val ?? '').toLowerCase().includes(query);
             });
         }
 
@@ -1633,74 +1757,67 @@ function resetShipmentFilters() {
     }
 }
 
-function filterByGovernorate(gov) {
-    if (typeof selectedGovernorateFilter !== 'undefined') {
-        selectedGovernorateFilter = gov || null;
-    } else {
-        window.selectedGovernorateFilter = gov || null;
-    }
-
-    if (typeof renderShipmentsTable === 'function') {
-        renderShipmentsTable();
-    }
-}
-
 function resetGovernorateFilter() {
-    filterByGovernorate(null);
+    if (typeof filterByGovernorate === 'function') {
+        filterByGovernorate(null);
+    }
 }
 
-window.getNestedFieldValue = getNestedFieldValue;
-window.attachAuditMetadata = attachAuditMetadata;
-window.appendShipmentLifecycleEvent = appendShipmentLifecycleEvent;
+if (typeof getNestedFieldValue === 'function') window.getNestedFieldValue = getNestedFieldValue;
+if (typeof attachAuditMetadata === 'function') window.attachAuditMetadata = attachAuditMetadata;
+if (typeof appendShipmentLifecycleEvent === 'function') window.appendShipmentLifecycleEvent = appendShipmentLifecycleEvent;
+if (typeof filterByGovernorate === 'function') window.filterByGovernorate = filterByGovernorate;
 window.filterShipmentsTable = filterShipmentsTable;
 window.resetShipmentFilters = resetShipmentFilters;
-window.filterByGovernorate = filterByGovernorate;
 window.resetGovernorateFilter = resetGovernorateFilter;
+
 // 1) إسناد الشحنة المرتجعة من المندوب إلى المخزن (بانتظار الاعتماد)
 function markReturnAssignedToWarehouse(shipment, receiverName = '') {
-  if (!shipment) return;
-  shipment.returnAssignedToWarehouse = true;
-  shipment.warehouseReturnStatus = 'pending';
-  shipment.warehouseApproved = false;
-  shipment.warehouseReceived = false;
-  shipment.assignedToMerchant = false;
-  shipment.returnSubmittedAt = shipment.returnSubmittedAt || new Date().toISOString();
-  if (receiverName) shipment.warehouseReceiverName = receiverName;
+    if (!shipment) return;
+    shipment.returnAssignedToWarehouse = true;
+    shipment.warehouseReturnStatus = 'pending';
+    shipment.warehouseApproved = false;
+    shipment.warehouseReceived = false;
+    shipment.assignedToMerchant = false;
+    shipment.returnSubmittedAt = shipment.returnSubmittedAt || new Date().toISOString();
+    if (receiverName) shipment.warehouseReceiverName = receiverName;
 
-  appendShipmentLifecycleEvent(shipment, 'return_assigned_to_warehouse', receiverName);
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(shipment, 'return_assigned_to_warehouse', receiverName);
+    }
 }
 
 // 2) اعتماد المرتجع داخل المخزن
 function markWarehouseReturnApproved(shipment, approvedBy = '') {
-  if (!shipment) return;
-  const actor = approvedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
-  shipment.returnAssignedToWarehouse = true;
-  shipment.warehouseApproved = true;
-  shipment.warehouseReceived = true;
-  shipment.warehouseReturnStatus = 'approved';
-  shipment.warehouseApprovedAt = new Date().toISOString();
-  shipment.warehouseApprovedBy = actor;
+    if (!shipment) return;
+    const actor = approvedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
+    shipment.returnAssignedToWarehouse = true;
+    shipment.warehouseApproved = true;
+    shipment.warehouseReceived = true;
+    shipment.warehouseReturnStatus = 'approved';
+    shipment.warehouseApprovedAt = new Date().toISOString();
+    shipment.warehouseApprovedBy = actor;
 
-  appendShipmentLifecycleEvent(shipment, 'warehouse_return_approved', actor);
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(shipment, 'warehouse_return_approved', actor);
+    }
 }
 
 // 3) تسليم المرتجع للتاجر (مع الإبقاء على علامات المرتجع والاعتماد)
 function markReturnAssignedToMerchant(shipment, merchantName = '', handedBy = '') {
-  if (!shipment) return;
-  const actor = handedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
-  shipment.assignedToMerchant = true;
-  shipment.assignedToMerchantAt = new Date().toISOString();
-  shipment.assignedToMerchantBy = actor;
-  if (merchantName) shipment.merchant = shipment.merchant || merchantName;
+    if (!shipment) return;
+    const actor = handedBy || (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'admin');
+    shipment.assignedToMerchant = true;
+    shipment.assignedToMerchantAt = new Date().toISOString();
+    shipment.assignedToMerchantBy = actor;
+    if (merchantName) shipment.merchant = shipment.merchant || merchantName;
 
-  appendShipmentLifecycleEvent(shipment, 'return_assigned_to_merchant', actor, {
-    merchant: shipment.merchant || merchantName || ''
-  });
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(shipment, 'return_assigned_to_merchant', actor, {
+            merchant: shipment.merchant || merchantName || ''
+        });
+    }
 }
-
-
-
-
 
 // ==========================================
 // دالة موحدة لتصحيح أسعار الشحنات النشطة تلقائياً
@@ -1788,9 +1905,6 @@ function recalculateActiveShipmentsRates() {
 
 window.recalculateActiveShipmentsRates = recalculateActiveShipmentsRates;
 
-
-
-
 function normalizeArabicLocationText(val) {
     return (val || '')
         .toString()
@@ -1804,8 +1918,6 @@ function normalizeArabicLocationText(val) {
         .replace(/\s+/g, ' ')
         .trim();
 }
-
-
 
 async function loadRatesSmartly() {
     window.appData = window.appData || {};
@@ -1891,7 +2003,6 @@ async function loadRatesSmartly() {
     }
 }
 
-
 async function persistRatesToCloud(nextRates, nextCourierRates) {
     const safeRates = Array.isArray(nextRates) ? nextRates : [];
     const safeCourierRates = Array.isArray(nextCourierRates) ? nextCourierRates : [];
@@ -1930,7 +2041,11 @@ async function persistRatesToCloud(nextRates, nextCourierRates) {
     await loadRatesSmartly();
 }
 
-window.deleteRateByIndex = async function(index) {
+window.deleteRateByIndex = async function (index) {
+    if (typeof hasPermission === 'function' && !hasPermission('edit_rates')) {
+        if (typeof showNotification === 'function') showNotification('ليس لديك صلاحية تعديل الأسعار', 'error');
+        return;
+    }
     if (!confirm('هل أنت متأكد من حذف هذا السعر نهائياً من السحابة؟')) return;
     try {
         const dataSource = window.appData || { rates: [], courierRates: [] };
@@ -1943,7 +2058,11 @@ window.deleteRateByIndex = async function(index) {
     }
 };
 
-window.deleteCourierRateByIndex = async function(index) {
+window.deleteCourierRateByIndex = async function (index) {
+    if (typeof hasPermission === 'function' && !hasPermission('edit_rates')) {
+        if (typeof showNotification === 'function') showNotification('ليس لديك صلاحية تعديل الأسعار', 'error');
+        return;
+    }
     if (!confirm('هل أنت متأكد من حذف هذه العمولة نهائياً من السحابة؟')) return;
     try {
         const dataSource = window.appData || { rates: [], courierRates: [] };
@@ -1996,11 +2115,15 @@ function getRatesForLocation(city, region) {
             } catch (e) {}
         }
 
-        const cNorm = normalizeArabicLocationText(city);
-        const rNorm = normalizeArabicLocationText(region);
+        const normalizeFn = typeof normalizeArabicLocationText === 'function'
+            ? normalizeArabicLocationText
+            : (v) => String(v || '').trim().toLowerCase();
+
+        const cNorm = normalizeFn(city);
+        const rNorm = normalizeFn(region);
 
         const isGeneralRegion = (rr) => {
-            const n = normalizeArabicLocationText(rr);
+            const n = normalizeFn(rr);
             return !n || n.includes('عام') || n.includes('كل') || n === 'عام للمحافظة';
         };
 
@@ -2009,16 +2132,18 @@ function getRatesForLocation(city, region) {
 
             // 1. مطابقة تامة للمحافظة والمنطقة
             let exact = list.find(item => {
-                const itemCity = normalizeArabicLocationText(item.city || item.governorate || '');
-                const itemRegion = normalizeArabicLocationText(item.region || item.area || '');
+                if (!item) return false;
+                const itemCity = normalizeFn(item.city || item.governorate || '');
+                const itemRegion = normalizeFn(item.region || item.area || '');
                 return cNorm && rNorm && itemCity === cNorm && itemRegion === rNorm;
             });
 
             // 2. مطابقة المنطقة داخل نص المنطقة أو العنوان الممرر
             if (!exact && cNorm && rNorm) {
                 exact = list.find(item => {
-                    const itemCity = normalizeArabicLocationText(item.city || item.governorate || '');
-                    const itemRegion = normalizeArabicLocationText(item.region || item.area || '');
+                    if (!item) return false;
+                    const itemCity = normalizeFn(item.city || item.governorate || '');
+                    const itemRegion = normalizeFn(item.region || item.area || '');
                     return itemCity === cNorm && itemRegion && (rNorm.includes(itemRegion) || itemRegion.includes(rNorm));
                 });
             }
@@ -2026,7 +2151,8 @@ function getRatesForLocation(city, region) {
             // 3. سعر عام للمحافظة
             if (!exact && cNorm) {
                 exact = list.find(item => {
-                    const itemCity = normalizeArabicLocationText(item.city || item.governorate || '');
+                    if (!item) return false;
+                    const itemCity = normalizeFn(item.city || item.governorate || '');
                     return itemCity === cNorm && isGeneralRegion(item.region || item.area || '');
                 });
             }
@@ -2047,10 +2173,11 @@ function getRatesForLocation(city, region) {
     return { merchantPrice, courierPrice };
 }
 
-window.loadRatesSmartly = loadRatesSmartly;
+if (typeof loadRatesSmartly === 'function') window.loadRatesSmartly = loadRatesSmartly;
 window.getRatesForLocation = getRatesForLocation;
-window.deleteRateByIndex = deleteRateByIndex;
-window.deleteCourierRateByIndex = deleteCourierRateByIndex;
+if (typeof deleteRateByIndex === 'function') window.deleteRateByIndex = deleteRateByIndex;
+if (typeof deleteCourierRateByIndex === 'function') window.deleteCourierRateByIndex = deleteCourierRateByIndex;
+
 // ==========================================
 // 4. دوال عرض الجداول (موحّدة وتقرأ من appData مباشرة أو عبر loadRatesSmartly)
 // ==========================================
@@ -2185,7 +2312,7 @@ async function handleSavePricingRate(event) {
     if (typeof isCloudSyncInProgress !== 'undefined') isCloudSyncInProgress = true;
 
     const submitBtn =
-        (event && event.target && event.target.closest('button, input[type="submit"]')) ||
+        (event && event.target && typeof event.target.closest === 'function' && event.target.closest('button, input[type="submit"]')) ||
         event?.submitter ||
         document.querySelector(
             '#addMerchantPricingModal button[type="submit"], #pricingModal button[type="submit"], #rateModal button[type="submit"], [id*="pricing"] button[type="submit"]'
@@ -2278,6 +2405,7 @@ async function handleSavePricingRate(event) {
 
         const existingIndex = targetArray.findIndex(
             (r) =>
+                r &&
                 String(r.city || '').trim().toLowerCase() === cityVal.toLowerCase() &&
                 String(r.region || '').trim().toLowerCase() === regionVal.toLowerCase() &&
                 String(r.shippingType || '').trim().toLowerCase() === shippingTypeVal.toLowerCase()
@@ -2365,82 +2493,98 @@ async function handleSavePricingRate(event) {
 
 window.handleSavePricingRate = handleSavePricingRate;
 
-
-
-
 // ==========================================
 // 7. دوال الحذف السحابي المباشر
 // ==========================================
+function getRatesEndpointUrl() {
+    const apiBase = typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '/api';
+    return apiBase.endsWith('/api') ? `${apiBase}/rates` : `${apiBase}/api/rates`;
+}
+
 async function deleteMerchantRate(index) {
+    if (typeof hasPermission === 'function' && !hasPermission('edit_rates')) {
+        if (typeof showNotification === 'function') showNotification('ليس لديك صلاحية تعديل الأسعار', 'error');
+        return;
+    }
     if (!confirm("هل أنت متأكد من حذف هذا السعر من السحابة؟")) return;
     try {
-        const getRes = await fetch('/api/rates');
-        const cloudData = getRes.ok ? await getRes.json() : { rates: [], courierRates: [] };
-        
-        if (cloudData.rates) {
+        const endpoint = getRatesEndpointUrl();
+        const getRes = await fetch(endpoint, { cache: 'no-store' });
+        const cloudData = getRes.ok ? await getRes.json().catch(() => ({})) : { rates: [], courierRates: [] };
+
+        if (Array.isArray(cloudData.rates)) {
             cloudData.rates.splice(index, 1);
-            await fetch('/api/rates', {
+            await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ rates: cloudData.rates, courierRates: cloudData.courierRates || [] })
             });
-            await loadRatesSmartly();
+            if (typeof loadRatesSmartly === 'function') await loadRatesSmartly();
         }
-    } catch(e) { console.error("خطأ في الحذف السحابي:", e); }
+    } catch (e) {
+        console.error("خطأ في الحذف السحابي:", e);
+    }
 }
 window.deleteMerchantRate = deleteMerchantRate;
 
 async function deleteCourierRate(index) {
+    if (typeof hasPermission === 'function' && !hasPermission('edit_rates')) {
+        if (typeof showNotification === 'function') showNotification('ليس لديك صلاحية تعديل الأسعار', 'error');
+        return;
+    }
     if (!confirm("هل أنت متأكد من حذف هذه العمولة من السحابة؟")) return;
     try {
-        const getRes = await fetch('/api/rates');
-        const cloudData = getRes.ok ? await getRes.json() : { rates: [], courierRates: [] };
-        
-        if (cloudData.courierRates) {
+        const endpoint = getRatesEndpointUrl();
+        const getRes = await fetch(endpoint, { cache: 'no-store' });
+        const cloudData = getRes.ok ? await getRes.json().catch(() => ({})) : { rates: [], courierRates: [] };
+
+        if (Array.isArray(cloudData.courierRates)) {
             cloudData.courierRates.splice(index, 1);
-            await fetch('/api/rates', {
+            await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ rates: cloudData.rates || [], courierRates: cloudData.courierRates })
             });
-            await loadRatesSmartly();
+            if (typeof loadRatesSmartly === 'function') await loadRatesSmartly();
         }
-    } catch(e) { console.error("خطأ في الحذف السحابي:", e); }
+    } catch (e) {
+        console.error("خطأ في الحذف السحابي:", e);
+    }
 }
 window.deleteCourierRate = deleteCourierRate;
 
 // ==========================================
 // 8. التشغيل الفوري وربط زر "تحديث سحابي" وتجاوز التوقيت
 // ==========================================
-
-// دالة موحدة لتحديث الجداول وربط الزر
 async function initAndBindRatesSync() {
-    // 1. جلب البيانات فوراً بغض النظر عن حالة تحميل الصفحة
-    await loadRatesSmartly();
+    if (typeof loadRatesSmartly === 'function' && !(typeof isCloudSyncInProgress !== 'undefined' && isCloudSyncInProgress)) {
+        await loadRatesSmartly();
+    }
 
-    // 2. البحث عن زر "تحديث سحابي" وربطه ليجلب الأسعار مع كل ضغطة
     const buttons = document.querySelectorAll('button');
     buttons.forEach(btn => {
         if (btn.innerText && btn.innerText.includes('تحديث سحابي') && !btn.dataset.ratesBound) {
-            btn.dataset.ratesBound = 'true'; // لمنع تكرار الربط
+            btn.dataset.ratesBound = 'true';
             btn.addEventListener('click', async () => {
-                await loadRatesSmartly();
+                if (typeof loadRatesSmartly === 'function') {
+                    await loadRatesSmartly();
+                }
             });
         }
     });
 }
 
-// التشغيل الفوري سواء اكتمل تحميل الـ DOM أم لا
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initAndBindRatesSync);
 } else {
     initAndBindRatesSync();
 }
 
-// تأكيد إضافي بعد ثانيتين لضمان عدم مسح الجدول من دوال تهيئة لوحة التحكم (initDashboard)
-setTimeout(loadRatesSmartly, 2000);
-
-
+setTimeout(() => {
+    if (typeof loadRatesSmartly === 'function' && !(typeof isCloudSyncInProgress !== 'undefined' && isCloudSyncInProgress)) {
+        loadRatesSmartly();
+    }
+}, 2000);
 
 // ==========================================
 // نظام مرتجعات التاجر والخصم التلقائي (Return Logs & Wallet Deduction)
@@ -2451,30 +2595,47 @@ let selectedReturnShipmentIds = new Set();
 
 // فتح كارت مرتجعات التاجر المجمع في المخزن
 function openMerchantReturnsHubCard(merchantName) {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     activeReturnMerchant = merchantName;
     selectedReturnShipmentIds.clear();
 
-    // جلب الشحنات المرتجعة التي وصلت المخزن ولم تُسْلَم للتاجر بعد
-    const merchantReturns = (appData.shipments || []).filter(s => 
-        (s.merchant === merchantName || s.customMerchant === merchantName) && 
-        (s.status === 'مرتجع' || s.status === 'رفض الاستلام' || s.status === 'ملغي') && 
-        s.warehouseApproved && 
-        !s.assignedToMerchant
-    );
+    const esc = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 
-    let modalId = 'merchantReturnsHubModal';
-    let existingModal = document.getElementById(modalId);
+    // جلب الشحنات المرتجعة التي وصلت المخزن ولم تُسْلَم للتاجر بعد
+    const merchantReturns = (store.shipments || []).filter(s => {
+        if (!s || s.isDeleted) return false;
+        const mName = s.merchant?.name || s.merchant?.username || s.merchant || s.customMerchant || '';
+        const st = String(s.status || '').trim();
+        return (
+            mName === merchantName &&
+            (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') &&
+            s.warehouseApproved &&
+            !s.assignedToMerchant
+        );
+    });
+
+    const modalId = 'merchantReturnsHubModal';
+    const existingModal = document.getElementById(modalId);
     if (existingModal) existingModal.remove();
+
+    const logsHtml = (typeof renderReturnLogsList === 'function')
+        ? renderReturnLogsList(merchantName)
+        : '<div class="text-slate-400 text-center py-2">لا توجد سجلات سابقة</div>';
 
     const modalHTML = `
         <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
             <div class="bg-white rounded-3xl shadow-2xl max-w-4xl w-full p-6 space-y-4 border max-h-[90vh] overflow-y-auto text-xs">
-                
+
                 <div class="flex justify-between items-center border-b pb-3">
                     <div class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                        <i class="fa-solid fa-boxes-packing text-rose-600"></i> كارت مرتجعات التاجر: <span class="text-safira-600">${merchantName}</span>
+                        <i class="fa-solid fa-boxes-packing text-rose-600"></i> كارت مرتجعات التاجر: <span class="text-safira-600">${esc(merchantName)}</span>
                     </div>
-                    <button onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg">
+                    <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
@@ -2485,8 +2646,8 @@ function openMerchantReturnsHubCard(merchantName) {
                         <span class="font-bold text-slate-800 text-sm">${merchantReturns.length} شحنة</span>
                     </div>
                     <div class="space-x-2 space-x-reverse">
-                        <button onclick="toggleAllReturnCheckboxes(true)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">تحديد الكل</button>
-                        <button onclick="toggleAllReturnCheckboxes(false)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">إلغاء التحديد</button>
+                        <button type="button" onclick="if(typeof toggleAllReturnCheckboxes==='function')toggleAllReturnCheckboxes(true)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">تحديد الكل</button>
+                        <button type="button" onclick="if(typeof toggleAllReturnCheckboxes==='function')toggleAllReturnCheckboxes(false)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">إلغاء التحديد</button>
                     </div>
                 </div>
 
@@ -2504,18 +2665,21 @@ function openMerchantReturnsHubCard(merchantName) {
                             </tr>
                         </thead>
                         <tbody class="divide-y" id="merchantReturnsTableBody">
-                            ${merchantReturns.length ? merchantReturns.map(s => `
+                            ${merchantReturns.length ? merchantReturns.map(s => {
+                                const sid = String(s.id || s._id || s.waybill || '');
+                                return `
                                 <tr class="hover:bg-slate-50">
                                     <td class="p-2.5 text-center">
-                                        <input type="checkbox" value="${s.id || s._id || s.waybill}" onchange="handleReturnCheckboxChange(this, '${s.id || s._id || s.waybill}')" class="w-4 h-4 accent-safira-600 cursor-pointer">
+                                        <input type="checkbox" value="${esc(sid)}" onchange="if(typeof handleReturnCheckboxChange==='function')handleReturnCheckboxChange(this, '${esc(sid)}')" class="w-4 h-4 accent-safira-600 cursor-pointer">
                                     </td>
-                                    <td class="p-2.5 font-bold">${s.waybill || s.id || '-'}</td>
-                                    <td class="p-2.5">${s.customer || s.recipientName || '-'} (${s.city || '-'})</td>
-                                    <td class="p-2.5 text-rose-600 font-bold">${s.statusReason || s.status || 'مرتجع'}</td>
-                                    <td class="p-2.5 font-bold">${s.amount || s.cod || 0} ج.م</td>
-                                    <td class="p-2.5 font-bold text-blue-600">${s.mShip || s.shippingFee || 50} ج.م</td>
+                                    <td class="p-2.5 font-bold">${esc(s.waybill || s.id || '-')}</td>
+                                    <td class="p-2.5">${esc(s.customer || s.recipientName || '-')} (${esc(s.city || '-')})</td>
+                                    <td class="p-2.5 text-rose-600 font-bold">${esc(s.statusReason || s.status || 'مرتجع')}</td>
+                                    <td class="p-2.5 font-bold">${esc(s.amount || s.cod || 0)} ج.م</td>
+                                    <td class="p-2.5 font-bold text-blue-600">${esc(s.mShip || s.shippingFee || 50)} ج.م</td>
                                 </tr>
-                            `).join('') : `<tr><td colspan="6" class="text-center py-6 text-slate-400">لا توجد مرتجعات جاهزة في المخزن لهذا التاجر</td></tr>`}
+                            `;
+                            }).join('') : `<tr><td colspan="6" class="text-center py-6 text-slate-400">لا توجد مرتجعات جاهزة في المخزن لهذا التاجر</td></tr>`}
                         </tbody>
                     </table>
                 </div>
@@ -2525,7 +2689,7 @@ function openMerchantReturnsHubCard(merchantName) {
                     <div id="returnFinancialSummary" class="text-xs text-rose-900 font-bold">
                         لم يتم تحديد أي شحنات بعد.
                     </div>
-                    <button onclick="processMerchantReturnsHandover()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md flex items-center gap-2">
+                    <button type="button" onclick="if(typeof processMerchantReturnsHandover==='function')processMerchantReturnsHandover()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md flex items-center gap-2">
                         <i class="fa-solid fa-wallet"></i> تسليم للتاجر وخصم COD + شحن تلقائياً
                     </button>
                 </div>
@@ -2534,7 +2698,7 @@ function openMerchantReturnsHubCard(merchantName) {
                 <div class="space-y-2 pt-2 border-t">
                     <h4 class="font-bold text-slate-700 text-xs">سجل عمليات تسليم المرتجعات السابقة (returnLogs):</h4>
                     <div class="bg-slate-50 p-3 rounded-xl border text-[11px] text-slate-600 max-h-32 overflow-y-auto space-y-1">
-                        ${renderReturnLogsList(merchantName)}
+                        ${logsHtml}
                     </div>
                 </div>
 
@@ -2543,7 +2707,7 @@ function openMerchantReturnsHubCard(merchantName) {
     `;
     document.body.insertAdjacentHTML('beforeend', modalHTML);
 }
-
+window.openMerchantReturnsHubCard = openMerchantReturnsHubCard;
 
 // منع إعادة تحميل الصفحة وتوجيه نماذج الخزينة والإيرادات والمصروفات إلى /api/finance
 document.addEventListener("submit", async function (e) {
@@ -2566,6 +2730,15 @@ document.addEventListener("submit", async function (e) {
 
     e.preventDefault();
 
+    if (typeof hasPermission === 'function' && !hasPermission('settle')) {
+        if (typeof showNotification === 'function') {
+            showNotification('ليس لديك صلاحية تنفيذ العمليات المالية في الخزينة', 'error');
+        } else {
+            alert('ليس لديك صلاحية تنفيذ العمليات المالية في الخزينة');
+        }
+        return;
+    }
+
     const formData = new FormData(form);
     const data = Object.fromEntries(formData.entries());
 
@@ -2579,18 +2752,33 @@ document.addEventListener("submit", async function (e) {
     };
 
     const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? API_BASE_URL
+        ? String(API_BASE_URL)
         : 'https://safira-logistic.vercel.app/api';
     const apiBase = rawBase.replace(/\/+$/, '');
+    const financeEndpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
 
     try {
-        const response = await fetch(`${apiBase}/finance`, {
+        const response = await fetch(financeEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
 
         if (response.ok) {
+            const savedRecord = await response.json().catch(() => payload);
+            const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+            if (store) {
+                store.finance = Array.isArray(store.finance) ? store.finance : [];
+                store.finance.unshift(savedRecord && typeof savedRecord === 'object' ? (savedRecord.data || savedRecord) : payload);
+                try {
+                    const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
+                    localStorage.setItem('app_shipping_data', JSON.stringify({ ...cached, ...store }));
+                } catch (lsErr) {}
+                if (typeof saveData === 'function') {
+                    try { saveData(store); } catch (sdErr) {}
+                }
+            }
+
             form.reset();
 
             // إغلاق المودال إن وُجد (سواء بكلاس .modal أو حاوية fixed inset-0)
@@ -2620,30 +2808,43 @@ document.addEventListener("submit", async function (e) {
     }
 });
 
-
 // ==========================================
 // استيراد الإكسيل بقراءة دقيقة للمنطقة والأسعار
 // ==========================================
 function handleExcelUpload(event) {
-    const file = event.target.files[0];
+    const file = event?.target?.files?.[0];
     if (!file) return;
 
+    if (typeof XLSX === 'undefined') {
+        if (typeof showNotification === 'function') {
+            showNotification("مكتبة قراءة ملفات الإكسيل غير محملة", "error");
+        }
+        return;
+    }
+
     const reader = new FileReader();
-    reader.onload = async function(e) {
+    reader.onload = async function (e) {
         try {
             const data = new Uint8Array(e.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
             const worksheet = workbook.Sheets[workbook.SheetNames[0]];
             const jsonData = XLSX.utils.sheet_to_json(worksheet);
 
-            if (!jsonData || jsonData.length === 0) {
-                showNotification("ملف الإكسيل فارغ", "error");
+            if (!Array.isArray(jsonData) || jsonData.length === 0) {
+                if (typeof showNotification === 'function') showNotification("ملف الإكسيل فارغ", "error");
                 return;
             }
 
+            const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+            if (!Array.isArray(store.shipments)) store.shipments = [];
+            window.appData = store;
+
+            const activeUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
             const importedShipments = [];
 
             for (const row of jsonData) {
+                if (!row || typeof row !== 'object') continue;
+
                 let merchantVal = '';
                 let nameVal = '';
                 let phoneVal = '';
@@ -2654,9 +2855,8 @@ function handleExcelUpload(event) {
                 let statusVal = 'جديدة';
                 let dateVal = new Date().toISOString().split('T')[0];
 
-                // فحص كل عمود في الإكسيل بمرونة تامة
                 for (const rawKey of Object.keys(row)) {
-                    const key = rawKey.trim().toLowerCase();
+                    const key = String(rawKey || '').trim().toLowerCase();
                     const val = row[rawKey];
                     if (val === undefined || val === null) continue;
 
@@ -2675,18 +2875,18 @@ function handleExcelUpload(event) {
                     } else if (key.includes('عنوان') || key.includes('التفصيلي')) {
                         addressVal = strVal;
                     } else if (key.includes('مبلغ') || key.includes('إجمالي') || key.includes('سعر مطلوب')) {
-                        costVal = parseFloat(val) || 0;
+                        const numVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(val, 0) : (parseFloat(val) || 0);
+                        costVal = numVal;
                     } else if (key.includes('حالة')) {
-                        statusVal = strVal;
+                        statusVal = strVal || 'جديدة';
                     } else if (key.includes('تاريخ')) {
-                        dateVal = strVal;
+                        dateVal = strVal || dateVal;
                     }
                 }
 
-                const resolvedMerchant = merchantVal || (currentUser ? currentUser.name : 'تاجر عام');
+                const resolvedMerchant = merchantVal || (activeUser ? activeUser.name : 'تاجر عام');
                 const resolvedRegion = regionVal || 'عام للمحافظة';
 
-                // سحب السعر والعمولة أوتوماتيك بناءً على المحافظة والمنطقة معاً
                 const computedRates = (typeof getRatesForLocation === 'function')
                     ? getRatesForLocation(cityVal, resolvedRegion)
                     : { merchantPrice: 100, courierPrice: 35 };
@@ -2694,7 +2894,6 @@ function handleExcelUpload(event) {
                 const mShipVal = Number(computedRates.merchantPrice) || 100;
                 const courierFeeVal = Number(computedRates.courierPrice) || 35;
 
-                // حساب المبلغ النهائي بناءً على نوع التاجر (exclusive يضيف سعر الشحن، inclusive يبقي المبلغ كما هو)
                 const finalAmount = (typeof calculateFinalShipmentAmount === 'function')
                     ? calculateFinalShipmentAmount({
                         amount: costVal,
@@ -2722,13 +2921,18 @@ function handleExcelUpload(event) {
                     address: addressVal,
                     amount: finalAmount,
                     mShip: mShipVal,
+                    shippingFee: mShipVal,
                     cShip: courierFeeVal,
                     status: statusVal,
                     date: dateVal
                 };
 
-                if (!appData.shipments) appData.shipments = [];
-                appData.shipments.unshift(newShipment);
+                if (typeof attachAuditMetadata === 'function') attachAuditMetadata(newShipment);
+                if (typeof appendShipmentLifecycleEvent === 'function') {
+                    appendShipmentLifecycleEvent(newShipment, 'excel_import', activeUser?.name || activeUser?.username || 'الإدارة');
+                }
+
+                store.shipments.unshift(newShipment);
                 importedShipments.push(newShipment);
             }
 
@@ -2754,28 +2958,28 @@ function handleExcelUpload(event) {
 
             try {
                 if (typeof saveData === 'function') {
-                    await saveData(appData);
+                    await saveData(store);
                 }
                 if (typeof renderShipmentsTable === 'function') {
                     await renderShipmentsTable();
                 }
 
-                showNotification(`تم استيراد ${importedShipments.length} شحنة بنجاح وربط الأسعار والمناديب 🚀`, "success");
-                event.target.value = '';
+                if (typeof showNotification === 'function') {
+                    showNotification(`تم استيراد ${importedShipments.length} شحنة بنجاح وربط الأسعار والمناديب 🚀`, "success");
+                }
+                if (event.target) event.target.value = '';
             } catch (err) {
                 console.error("Save Data Error:", err);
-                showNotification("حدث خطأ أثناء حفظ البيانات", "error");
+                if (typeof showNotification === 'function') showNotification("حدث خطأ أثناء حفظ البيانات", "error");
             }
-
         } catch (err) {
             console.error("Excel Parse Error:", err);
-            showNotification("حدث خطأ أثناء قراءة ملف الإكسيل", "error");
+            if (typeof showNotification === 'function') showNotification("حدث خطأ أثناء قراءة ملف الإكسيل", "error");
         }
     };
     reader.readAsArrayBuffer(file);
 }
 window.handleExcelUpload = handleExcelUpload;
-
 
 function openExcelModal() {
     const modal = document.getElementById('excelModal');
@@ -2794,12 +2998,17 @@ function closeExcelModal() {
 window.closeExcelModal = closeExcelModal;
 
 function downloadExcelFile() {
-    if (!appData.shipments || appData.shipments.length === 0) {
-        showNotification("لا توجد شحنات في السيستم لتصديرها", "error");
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments) || store.shipments.length === 0) {
+        if (typeof showNotification === 'function') showNotification("لا توجد شحنات في السيستم لتصديرها", "error");
+        return;
+    }
+    if (typeof XLSX === 'undefined') {
+        if (typeof showNotification === 'function') showNotification("مكتبة تصدير الإكسيل غير محملة", "error");
         return;
     }
 
-    const exportData = appData.shipments.map(s => {
+    const exportData = store.shipments.map(s => {
         const computed = (typeof getRatesForLocation === 'function')
             ? getRatesForLocation(s.city, s.region || s.address)
             : { merchantPrice: 100 };
@@ -2807,17 +3016,17 @@ function downloadExcelFile() {
         const amount = s.amount ?? s.cost ?? 0;
 
         return {
-            'رقم الشحنة': s.id || s.code,
-            'التاجر': s.merchant,
-            'اسم العميل': s.recipientName || s.customer,
-            'رقم الهاتف': s.phone,
-            'المحافظة': s.city,
+            'رقم الشحنة': s.id || s.code || '',
+            'التاجر': s.merchant?.name || s.merchant || '',
+            'اسم العميل': s.recipientName || s.customer || '',
+            'رقم الهاتف': s.phone || '',
+            'المحافظة': s.city || '',
             'المنطقة': s.region || '',
-            'العنوان التفصيلي': s.address,
+            'العنوان التفصيلي': s.address || '',
             'المبلغ': amount,
             'سعر الشحن': mShip,
-            'الحالة': s.status,
-            'التاريخ': s.date
+            'الحالة': s.status || '',
+            'التاريخ': s.date || ''
         };
     });
 
@@ -2826,71 +3035,73 @@ function downloadExcelFile() {
     XLSX.utils.book_append_sheet(workbook, worksheet, "الشحنات");
     XLSX.writeFile(workbook, "Safira_Shipments.xlsx");
 
-    showNotification("تم تصدير وتحميل ملف الشحنات بنجاح 📊", "success");
+    if (typeof showNotification === 'function') showNotification("تم تصدير وتحميل ملف الشحنات بنجاح 📊", "success");
     closeExcelModal();
 }
 window.downloadExcelFile = downloadExcelFile;
-
-
 
 // ==========================================
 // لوحة التوزيع اللوجستي وشحن المناديب (مظبوط)
 // ==========================================
 function renderLogisticDistributionTable() {
-  const tableBody = document.getElementById('logistic-distribution-table-body') 
-                 || document.getElementById('logisticDistributionTableBody');
-  if (!tableBody) return;
+    const tableBody = document.getElementById('logistic-distribution-table-body')
+        || document.getElementById('logisticDistributionTableBody');
+    if (!tableBody) return;
 
-  // 1. التوزيع = بس الشحنات اللي لسه متوزعتش، مش المرتجع ولا الملغي ولا اللي مع المندوب
-  const activeShipments = (appData.shipments || []).filter(s => {
-    const st = String(s.status || '').trim();
-    if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st === 'تم التسليم' || st === 'تم الاعتماد') return false;
-    if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل') return false;
-    if (s.courierAssigned || s.courier || s.deliveryAgent) return false;
-    return true;
-  });
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const allShipments = Array.isArray(store.shipments) ? store.shipments : [];
 
-  if (activeShipments.length === 0) {
-    tableBody.innerHTML = '<tr><td colspan="9" class="text-center py-8">لا توجد شحنات متاحة في المخزون للتوزيع اللوجستي حالياً</td></tr>';
-    const c = document.getElementById('statTotalCount');
-    const a = document.getElementById('statTotalAmount');
-    if (c) c.innerText = '0';
-    if (a) a.innerText = '0 ج.م';
-    if (typeof updateSelectionStats === 'function') updateSelectionStats();
-    return;
-  }
+    // 1. التوزيع = بس الشحنات اللي لسه متوزعتش، مش المرتجع ولا الملغي ولا اللي مع المندوب
+    const activeShipments = allShipments.filter(s => {
+        if (!s || s.isDeleted) return false;
+        const st = String(s.status || '').trim();
+        if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st === 'تم التسليم' || st === 'تم الاعتماد') return false;
+        if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل') return false;
+        if (s.courierAssigned || s.courier || s.deliveryAgent) return false;
+        return true;
+    });
 
-  let totalAmt = activeShipments.reduce((sum, s) => sum + (parseFloat(s.amount || s.cod || s.cost || s.total) || 0), 0);
-  const c2 = document.getElementById('statTotalCount');
-  const a2 = document.getElementById('statTotalAmount');
-  if (c2) c2.innerText = activeShipments.length;
-  if (a2) a2.innerText = totalAmt.toLocaleString() + ' ج.م';
-    
-  const courierSelect = document.getElementById('bulkCourierSelect');
-  if (courierSelect && appData.couriers) {
-    courierSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` + 
-      appData.couriers.map(c => `<option value="${c.name}">${c.name} (${c.phone || ''})</option>`).join('');
-  }
+    if (activeShipments.length === 0) {
+        tableBody.innerHTML = '<tr><td colspan="9" class="text-center py-8">لا توجد شحنات متاحة في المخزون للتوزيع اللوجستي حالياً</td></tr>';
+        const c = document.getElementById('statTotalCount');
+        const a = document.getElementById('statTotalAmount');
+        if (c) c.innerText = '0';
+        if (a) a.innerText = '0 ج.م';
+        if (typeof updateSelectionStats === 'function') updateSelectionStats();
+        return;
+    }
 
-  tableBody.innerHTML = activeShipments.map(s => {
-    const sid = s.id || s._id || s.waybill;
-    const waybill = s.waybill || s.code || s.id || s._id || '-';
-    const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
-    const addedByWho = s.addedBy || 'التاجر / الإدارة';
-    const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
-    const notesVal = s.notes || s.note || s.remarks || '-';
-    // شحن التاجر: جرب كل الاسماء المحتملة عشان ميطلعش فاضي
-    const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? s.merchantShipping ?? s.shipCost ?? 50;
-    const amountVal = s.amount || s.cod || s.cost || s.total || 0;
-    return `
+    const totalAmt = activeShipments.reduce((sum, s) => sum + (parseFloat(s.amount || s.cod || s.cost || s.total) || 0), 0);
+    const c2 = document.getElementById('statTotalCount');
+    const a2 = document.getElementById('statTotalAmount');
+    if (c2) c2.innerText = activeShipments.length;
+    if (a2) a2.innerText = totalAmt.toLocaleString() + ' ج.م';
+
+    const couriersList = Array.isArray(store.couriers) ? store.couriers : [];
+    const courierSelect = document.getElementById('bulkCourierSelect');
+    if (courierSelect) {
+        courierSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
+            couriersList.map(c => `<option value="${c.name}">${c.name} (${c.phone || ''})</option>`).join('');
+    }
+
+    tableBody.innerHTML = activeShipments.map(s => {
+        const sid = s.id || s._id || s.waybill;
+        const waybill = s.waybill || s.code || s.id || s._id || '-';
+        const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
+        const addedByWho = s.addedBy || 'التاجر / الإدارة';
+        const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
+        const notesVal = s.notes || s.note || s.remarks || '-';
+        const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? s.merchantShipping ?? s.shipCost ?? 50;
+        const amountVal = s.amount || s.cod || s.cost || s.total || 0;
+        return `
       <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-        <td class="p-3 text-center"><input type="checkbox" class="shipment-row-checkbox" value="${sid}" onclick="updateSelectionStats()"></td>
+        <td class="p-3 text-center"><input type="checkbox" class="shipment-row-checkbox" value="${sid}" onclick="if(typeof updateSelectionStats==='function')updateSelectionStats()"></td>
         <td class="p-3 font-mono font-bold text-slate-800">
           ${waybill}
           <br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span>
           <br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span>
         </td>
-        <td class="p-3 font-bold text-slate-700">${s.merchant || s.store || '-'}</td>
+        <td class="p-3 font-bold text-slate-700">${s.merchant?.name || s.merchant || s.store || '-'}</td>
         <td class="p-3">
           <div class="font-bold text-slate-900">${s.customer || s.customerName || s.recipientName || '-'} (${s.phone || '-'})</div>
           <div class="text-[11px] text-slate-500">${s.city || s.governorate || '-'} - ${s.region || '-'}</div>
@@ -2902,48 +3113,49 @@ function renderLogisticDistributionTable() {
         <td class="p-3">
           <select id="courier-assign-${sid}" class="bg-slate-50 border border-slate-300 rounded-lg text-xs p-1.5 font-bold text-slate-700 w-full">
             <option value="">اختر مندوب...</option>
-            ${(appData.couriers || []).map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
+            ${couriersList.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
           </select>
         </td>
         <td class="p-3 text-center">
-          <button onclick="transferSingleShipment('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold text-[11px] transition">
+          <button type="button" onclick="if(typeof transferSingleShipment==='function')transferSingleShipment('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold text-[11px] transition">
             إسناد
           </button>
         </td>
       </tr>
     `;
-  }).join('');
+    }).join('');
 
-  updateSelectionStats();
+    if (typeof updateSelectionStats === 'function') updateSelectionStats();
 }
 window.renderLogisticDistributionTable = renderLogisticDistributionTable;
 
-window.toggleSelectAllShipments = function(masterCheckbox) {
-    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"]');
+window.toggleSelectAllShipments = function (masterCheckbox) {
+    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"], #logistic-distribution-table-body input[type="checkbox"]');
     checkboxes.forEach(cb => {
         if (cb.offsetParent !== null) {
             cb.checked = masterCheckbox.checked;
         }
     });
-    
-    // استدعاء دالة تحديث الإحصائيات فوراً لتحديث العدادات والمبلغ
+
     if (typeof updateSelectionStats === 'function') {
         updateSelectionStats();
     }
 };
-window.toggleSelectAllShipments = toggleSelectAllShipments;
 
 // تحديث مؤشرات الشحنات المحددة (العدد والمبلغ) //
 function updateSelectionStats() {
-    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"]:checked');
-    let selectedCount = checkboxes.length;
+    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"]:checked, #logistic-distribution-table-body input[type="checkbox"]:checked');
+    const selectedCount = checkboxes.length;
     let selectedAmount = 0;
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
 
     checkboxes.forEach(cb => {
         const sId = cb.value;
-        const shipment = (appData.shipments || []).find(s => (s.id == sId || s._id == sId || s.waybill == sId));
+        const shipment = shipmentsList.find(s => s && (s.id == sId || s._id == sId || s.waybill == sId));
         if (shipment) {
-            selectedAmount += parseFloat(shipment.amount || shipment.cost || 0);
+            selectedAmount += parseFloat(shipment.amount || shipment.cost || 0) || 0;
         }
     });
 
@@ -2955,40 +3167,68 @@ function updateSelectionStats() {
 }
 window.updateSelectionStats = updateSelectionStats;
 
+function getResolvedApiBase() {
+    const raw = (typeof window.API_URL !== 'undefined' && window.API_URL)
+        ? window.API_URL
+        : ((typeof API_BASE_URL !== 'undefined' && API_BASE_URL) ? API_BASE_URL : 'https://safira-logistic.vercel.app/api');
+    return String(raw).replace(/\/+$/, '');
+}
+
 async function transferSingleShipment(shipmentId) {
     const select = document.getElementById(`courier-assign-${shipmentId}`) || document.querySelector(`select[data-shipment-id="${shipmentId}"]`);
     const courierName = select ? select.value : '';
     if (!courierName) {
-        showNotification("يرجى اختيار المندوب أولاً", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى اختيار المندوب أولاً", "error");
         return;
     }
 
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    window.appData = store;
+
     const cleanId = String(shipmentId || '').trim();
-    let shipment = (appData.shipments || []).find(s =>
-        String(s.id).trim() === cleanId ||
-        String(s._id).trim() === cleanId ||
-        String(s.waybill).trim() === cleanId
+    const shipment = store.shipments.find(s =>
+        s && (
+            String(s.id).trim() === cleanId ||
+            String(s._id).trim() === cleanId ||
+            String(s.waybill).trim() === cleanId
+        )
     );
     if (!shipment) return;
 
-    const oldStatus = shipment.status;
-    const oldCourier = shipment.courierAssigned;
+    const oldStatus = shipment.status || '';
+    const oldCourier = shipment.courierAssigned || shipment.courier || '';
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'مسؤول النظام';
 
     shipment.courierAssigned = courierName;
     shipment.courier = courierName;
     shipment.deliveryAgent = courierName;
     shipment.status = 'مع المندوب';
+    shipment.assignedAt = new Date().toISOString();
+    shipment.lastModifiedBy = actor;
+    shipment.lastModifiedAt = new Date().toISOString();
+
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(shipment, 'assigned_to_courier', actor, {
+            fromStatus: oldStatus,
+            toStatus: 'مع المندوب',
+            previousCourier: oldCourier,
+            courier: courierName
+        });
+    }
 
     if (typeof renderLogisticDistributionTable === 'function') renderLogisticDistributionTable();
     if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
 
-    // ده هو الحفظ السحابي الحقيقي - بيحفظ appData كله في main_sync عن طريق saveData الجديدة
-    await saveData(appData);
+    try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') {
+        await saveData(store);
+    }
 
-    // تحديث زيادة لجدول shipments لوحده، بالاسم الصح اللي السيرفر مستنيه orderId
     try {
-        const apiBase = window.API_URL || 'https://safira-logistic.vercel.app/api';
-        await fetch(`${apiBase}/shipments-status`, {
+        const apiBase = getResolvedApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments-status` : `${apiBase}/api/shipments-status`;
+        await fetch(endpoint, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2999,28 +3239,35 @@ async function transferSingleShipment(shipmentId) {
         });
     } catch (e) { console.log('status sync skip', e); }
 
-    showNotification(`تم إسناد الشحنة إلى المندوب ${courierName} بنجاح`, "success");
+    if (typeof showNotification === 'function') {
+        showNotification(`تم إسناد الشحنة إلى المندوب ${courierName} بنجاح`, "success");
+    }
 }
 window.transferSingleShipment = transferSingleShipment;
-
 
 async function assignSingleCourier(shipmentId) {
     const selectElement = document.getElementById(`courier-assign-${shipmentId}`) || document.querySelector(`select[data-shipment-id="${shipmentId}"]`);
     const courierName = selectElement ? selectElement.value : '';
 
     if (!courierName) {
-        showNotification("يرجى اختيار المندوب أولاً", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى اختيار المندوب أولاً", "error");
         return;
     }
 
-    const apiBase = window.API_URL || 'https://safira-logistic.vercel.app/api';
-    const cleanId = String(shipmentId || '').trim();
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    window.appData = store;
 
-    // 1. تحديث الحالة محلياً في الذاكرة وتصفية الجدول فوراً
-    let shipment = (appData.shipments || []).find(s => 
-        String(s.id || '').trim() === cleanId || 
-        String(s._id || '').trim() === cleanId || 
-        String(s.waybill || '').trim() === cleanId
+    const apiBase = getResolvedApiBase();
+    const cleanId = String(shipmentId || '').trim();
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'مسؤول النظام';
+
+    const shipment = store.shipments.find(s =>
+        s && (
+            String(s.id || '').trim() === cleanId ||
+            String(s._id || '').trim() === cleanId ||
+            String(s.waybill || '').trim() === cleanId
+        )
     );
 
     if (shipment) {
@@ -3028,23 +3275,36 @@ async function assignSingleCourier(shipmentId) {
         shipment.courier = courierName;
         shipment.deliveryAgent = courierName;
         shipment.status = 'مع المندوب';
+        shipment.assignedAt = new Date().toISOString();
+        shipment.lastModifiedBy = actor;
+        shipment.lastModifiedAt = new Date().toISOString();
+
+        if (typeof appendShipmentLifecycleEvent === 'function') {
+            appendShipmentLifecycleEvent(shipment, 'assigned_to_courier', actor, { courier: courierName });
+        }
     }
 
-    // إزالة الشحنة من مصفوفة المخزن المعروضة
-    appData.shipments = (appData.shipments || []).filter(s => {
+    store.shipments = store.shipments.filter(s => {
+        if (!s) return false;
         const sId = String(s.id || s._id || s.waybill || '').trim();
         return sId !== cleanId;
     });
 
-    // إعادة رسم الجداول فوراً
+    try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') {
+        try { await saveData(store); } catch (e) {}
+    }
+
     if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
     if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
 
-    showNotification(`تم إسناد الشحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+    if (typeof showNotification === 'function') {
+        showNotification(`تم إسناد الشحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+    }
 
-    // 2. إرسال التحديث للسيرفر سحابياً بمسارين لضمان الاستجابة
     try {
-        await fetch(`${apiBase}/shipments`, {
+        const shipmentsEndpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
+        await fetch(shipmentsEndpoint, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -3058,8 +3318,8 @@ async function assignSingleCourier(shipmentId) {
             })
         });
 
-        // مسار بديل للتوافق مع status endpoint
-        await fetch(`${apiBase}/shipments-status`, {
+        const statusEndpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments-status` : `${apiBase}/api/shipments-status`;
+        await fetch(statusEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -3074,61 +3334,71 @@ async function assignSingleCourier(shipmentId) {
 }
 window.assignSingleCourier = assignSingleCourier;
 
-
 async function bulkTransferToCourier() {
     const courierSelect = document.getElementById('bulkCourierSelect');
     const courierName = courierSelect ? courierSelect.value : '';
 
     if (!courierName) {
-        showNotification("يرجى اختيار المندوب للتحويل الجماعي", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى اختيار المندوب للتحويل الجماعي", "error");
         return;
     }
 
-    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"]:checked');
+    const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"]:checked, #logistic-distribution-table-body input[type="checkbox"]:checked');
     if (checkboxes.length === 0) {
-        showNotification("يرجى تحديد شحنة واحدة على الأقل للتحويل", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى تحديد شحنة واحدة على الأقل للتحويل", "error");
         return;
     }
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    window.appData = store;
 
     let count = 0;
-    const apiBase = window.API_URL || 'https://safira-logistic.vercel.app/api';
+    const apiBase = getResolvedApiBase();
+    const shipmentsEndpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
     const token = localStorage.getItem('token') || localStorage.getItem('authToken') || '';
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'مسؤول النظام';
 
-    for (let cb of checkboxes) {
+    for (const cb of checkboxes) {
         const sId = cb.value;
-        let shipment = (appData.shipments || []).find(s => 
-            String(s.id).trim() === String(sId).trim() || 
-            String(s._id).trim() === String(sId).trim() || 
-            String(s.waybill).trim() === String(sId).trim()
+        const shipment = store.shipments.find(s =>
+            s && (
+                String(s.id).trim() === String(sId).trim() ||
+                String(s._id).trim() === String(sId).trim() ||
+                String(s.waybill).trim() === String(sId).trim()
+            )
         );
-        
+
         if (shipment) {
             shipment.courierAssigned = courierName;
             shipment.courier = courierName;
             shipment.deliveryAgent = courierName;
             shipment.status = 'مع المندوب';
-            shipment.lastModifiedBy = (currentUser && currentUser.name) ? currentUser.name : 'مسؤول النظام';
+            shipment.assignedAt = new Date().toISOString();
+            shipment.lastModifiedBy = actor;
             shipment.lastModifiedAt = new Date().toISOString();
 
-            // إضافة الشحنة للقائمة السوداء والكاش المحلي
+            if (typeof appendShipmentLifecycleEvent === 'function') {
+                appendShipmentLifecycleEvent(shipment, 'bulk_assigned_to_courier', actor, { courier: courierName });
+            }
+
             const currentId = String(shipment.id || shipment._id || shipment.waybill || sId).trim();
             if (currentId) {
-                if (!window.transferredShipmentsCache) window.transferredShipmentsCache = [];
+                if (!Array.isArray(window.transferredShipmentsCache)) window.transferredShipmentsCache = [];
                 if (!window.transferredShipmentsCache.includes(currentId)) {
                     window.transferredShipmentsCache.push(currentId);
-                    localStorage.setItem('safira_transferred_cache', JSON.stringify(window.transferredShipmentsCache));
+                    try { localStorage.setItem('safira_transferred_cache', JSON.stringify(window.transferredShipmentsCache)); } catch (e) {}
                 }
             }
 
             count++;
 
             try {
-                await fetch(`${apiBase}/shipments`, {
+                const headers = { 'Content-Type': 'application/json' };
+                if (token) headers.Authorization = `Bearer ${token}`;
+                await fetch(shipmentsEndpoint, {
                     method: 'PUT',
-                    headers: { 
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
+                    headers,
                     body: JSON.stringify({
                         id: shipment._id || shipment.id || sId,
                         _id: shipment._id || shipment.id || sId,
@@ -3145,23 +3415,22 @@ async function bulkTransferToCourier() {
         }
     }
 
-    // تصفية وإزالة الشحنات المحولة من المصفوفة المحلية فوراً لتختفي من الجدول تماماً
     const transferredIds = Array.from(checkboxes).map(cb => String(cb.value).trim());
-    if (appData && appData.shipments) {
-        appData.shipments = appData.shipments.filter(s => {
-            const sId = String(s.id || s._id || s.waybill || '').trim();
-            return !transferredIds.includes(sId);
-        });
-    }
+    store.shipments = store.shipments.filter(s => {
+        if (!s) return false;
+        const sId = String(s.id || s._id || s.waybill || '').trim();
+        return !transferredIds.includes(sId);
+    });
 
-    // حفظ محلي وتحديث واجهة المخزن لتختفي الشحنات فوراً
     if (typeof saveData === 'function') {
-        saveData(appData);
+        saveData(store);
     } else {
-        localStorage.setItem('safira_app_data', JSON.stringify(appData));
+        try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
     }
 
-    showNotification(`تم إسناد وتحويل ${count} شحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+    if (typeof showNotification === 'function') {
+        showNotification(`تم إسناد وتحويل ${count} شحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+    }
 
     if (typeof refreshDistributionAndWarehouseUI === 'function') {
         refreshDistributionAndWarehouseUI();
@@ -3169,15 +3438,16 @@ async function bulkTransferToCourier() {
 }
 window.bulkTransferToCourier = bulkTransferToCourier;
 
-
 // تعريف دالة تنظيف البيانات لمنع بقاء الشحنات المحولة في جدول المخزن
 function sanitizeShipmentsData() {
-    if (!appData || !appData.shipments) return;
-    
-    appData.shipments = appData.shipments.map(s => {
-        const status = (s.status || '').trim();
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+    if (!store || !Array.isArray(store.shipments)) return;
+
+    store.shipments = store.shipments.map(s => {
+        if (!s) return s;
+        const status = String(s.status || '').trim();
         const courier = s.courierAssigned || s.deliveryAgent || s.courier;
-        
+
         if (courier && (!status || status === 'جديدة' || status === 'قيد الانتظار')) {
             s.status = 'مع المندوب';
         }
@@ -3186,28 +3456,31 @@ function sanitizeShipmentsData() {
 }
 window.sanitizeShipmentsData = sanitizeShipmentsData;
 
-
 // تصدير الشحنات المحددة إلى Excel
 function exportSelectedShipmentsExcel() {
     const checkboxes = document.querySelectorAll('.shipment-checkbox:checked');
     if (checkboxes.length === 0) {
-        showNotification("يرجى تحديد شحنات لتصديرها", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى تحديد شحنات لتصديرها", "error");
         return;
     }
 
-    let selectedShipments = [];
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+
+    const selectedShipments = [];
     checkboxes.forEach(cb => {
         const sId = cb.value;
-        const shipment = (appData.shipments || []).find(s => (s.id === sId || s._id === sId));
+        const shipment = shipmentsList.find(s => s && (s.id === sId || s._id === sId || s.waybill === sId));
         if (shipment) selectedShipments.push(shipment);
     });
 
-    // تحويل البيانات لملف CSV / Excel بسيط ومباشر
     let csvContent = "data:text/csv;charset=utf-8,\uFEFF";
     csvContent += "رقم البوليصة,التاجر,العميل,الهاتف,المحافظة,المنطقة,المبلغ,تاريخ الإضافة,أضيف بواسطة\n";
 
     selectedShipments.forEach(s => {
-        csvContent += `"${s.id || s._id}","${s.merchant || '-'}","${s.customer || s.recipientName || '-'}","${s.phone || '-'}","${s.city || '-'}","${s.region || s.address || '-'}","${s.amount || s.cost || 0}","${s.date || ''}","${s.addedBy || '-'}"\n`;
+        const mName = s.merchant?.name || s.merchant || '-';
+        const cName = s.customer || s.recipientName || '-';
+        csvContent += `"${s.id || s._id || ''}","${mName}","${cName}","${s.phone || '-'}","${s.city || '-'}","${s.region || s.address || '-'}","${s.amount || s.cost || 0}","${s.date || ''}","${s.addedBy || '-'}"\n`;
     });
 
     const encodedUri = encodeURI(csvContent);
@@ -3218,119 +3491,134 @@ function exportSelectedShipmentsExcel() {
     link.click();
     document.body.removeChild(link);
 
-    showNotification("تم تصدير الشحنات المحددة بنجاح 📊", "success");
+    if (typeof showNotification === 'function') showNotification("تم تصدير الشحنات المحددة بنجاح 📊", "success");
 }
 window.exportSelectedShipmentsExcel = exportSelectedShipmentsExcel;
-
 
 // دالة التحقق وتصحيح العنوان وجلب الإحداثيات عبر خرائط جوجل الفعلية
 async function getSmartAddressFromGoogleMaps(address, city) {
     try {
-        const response = await fetch(`${API_BASE_URL}/geocode-address`, {
+        const base = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? String(API_BASE_URL).replace(/\/+$/, '')
+            : getResolvedApiBase();
+        const endpoint = base.endsWith('/api') ? `${base}/geocode-address` : `${base}/api/geocode-address`;
+
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ address, city })
         });
-        
+
         const result = await response.json();
-        
-        if (response.ok && result.success) {
+
+        if (response.ok && result && result.success) {
             return {
                 city: result.city || city,
                 district: result.district || address,
                 formattedAddress: result.formattedAddress,
-                lat: result.location.lat,
-                lng: result.location.lng,
+                lat: result.location?.lat ?? null,
+                lng: result.location?.lng ?? null,
                 isValid: true
             };
         }
     } catch (err) {
         console.warn("Geocoding API Connection Warning:", err);
     }
-    
-    // في حال حصل أي عطل، بنرجع للبيانات الأساسية عشان السيستم ميوقفش
+
     return { city, district: address, isValid: false };
 }
 
 async function saveNewOrder(event) {
-    event.preventDefault();
-    
-    // سحب اسم التاجر بطريقة ذكية (سواء من القائمة المسجلة أو خانة التاجر الخارجي)
-    const merchant = getSelectedMerchantName();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+
+    const merchant = (typeof getSelectedMerchantName === 'function') ? getSelectedMerchantName() : '';
     if (!merchant) {
-        showNotification("يرجى اختيار أو كتابة اسم التاجر", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى اختيار أو كتابة اسم التاجر", "error");
         return;
     }
 
-    const customer = document.getElementById('newCustomer').value;
-    const phone = document.getElementById('newPhone').value;
-    const city = document.getElementById('newCity').value;
-    const address = document.getElementById('newDetailedAddress').value;
-    const amount = parseFloat(document.getElementById('newAmount').value) || 0;
+    const customer = document.getElementById('newCustomer')?.value?.trim() || '';
+    const phone = document.getElementById('newPhone')?.value?.trim() || '';
+    const city = document.getElementById('newCity')?.value?.trim() || '';
+    const address = document.getElementById('newDetailedAddress')?.value?.trim() || '';
+    const amount = parseFloat(document.getElementById('newAmount')?.value) || 0;
 
-    // 🧠 1. استدعاء خرائط جوجل الفعلية لتصحيح العنوان والمحافظة وجلب الإحداثيات
-    showNotification("جاري التحقق من العنوان عبر خرائط جوجل...", "info");
-    let resolvedLocation = await getSmartAddressFromGoogleMaps(address, city);
+    if (typeof showNotification === 'function') {
+        showNotification("جاري التحقق من العنوان عبر خرائط جوجل...", "info");
+    }
+    const resolvedLocation = await getSmartAddressFromGoogleMaps(address, city);
 
-    // استخراج المحافظة بدقة للبحث في جدول الأسعار
     const finalCity = resolvedLocation.city || city;
 
-    // جلب سعر شحن التاجر وعمولة المندوب من الجداول السحابية مع بحث مرن
-    const merchantRate = (appData.rates || []).find(r => r.city && r.city.trim().toLowerCase() === finalCity.trim().toLowerCase());
-    const courierRate = (appData.courierRates || []).find(r => r.city && r.city.trim().toLowerCase() === finalCity.trim().toLowerCase());
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    window.appData = store;
 
-    // أسعار افتراضية ذكية حسب المحافظة في حال عدم وجود تسعير مخصص في الإعدادات
+    const merchantRate = (store.rates || []).find(r => r && r.city && r.city.trim().toLowerCase() === finalCity.trim().toLowerCase());
+    const courierRate = (store.courierRates || []).find(r => r && r.city && r.city.trim().toLowerCase() === finalCity.trim().toLowerCase());
+
     const isCairoGiza = finalCity.includes('القاهرة') || finalCity.includes('الجيزة');
     const defaultMerchantPrice = isCairoGiza ? 45 : 60;
     const defaultCourierPrice = isCairoGiza ? 30 : 40;
 
-    // 2. بناء كائن الشحنة الجديد بالبيانات الدقيقة
-    const newOrder = { 
-        id: 'SAF-' + Math.floor(100000 + Math.random() * 900000), 
-        merchant, 
-        customer, 
+    const newOrder = {
+        id: 'SAF-' + Math.floor(100000 + Math.random() * 900000),
+        merchant,
+        customer,
         recipientName: customer,
-        phone, 
-        city: finalCity, 
-        address: resolvedLocation.formattedAddress || address, 
-        lat: resolvedLocation.lat || null, 
-        lng: resolvedLocation.lng || null, 
-        amount, 
-        mShip: merchantRate ? Number(merchantRate.price) : defaultMerchantPrice, 
-        cShip: courierRate ? Number(courierRate.price) : defaultCourierPrice,     
+        phone,
+        city: finalCity,
+        address: resolvedLocation.formattedAddress || address,
+        lat: resolvedLocation.lat ?? null,
+        lng: resolvedLocation.lng ?? null,
+        amount,
+        mShip: merchantRate ? Number(merchantRate.price) : defaultMerchantPrice,
+        cShip: courierRate ? Number(courierRate.price) : defaultCourierPrice,
         status: "جديدة",
-        warehouseReceived: false, 
+        warehouseReceived: false,
         date: new Date().toISOString().split('T')[0]
     };
 
-    if (!appData.shipments) appData.shipments = [];
-    appData.shipments.unshift(newOrder);
+    if (typeof attachAuditMetadata === 'function') attachAuditMetadata(newOrder);
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(newOrder, 'created', newOrder.addedBy || 'الإدارة');
+    }
 
-    // 3. تخزين الأوردر في كارت الذاكرة الخاص بالتاجر لتتبع تاريخه وبياناته
+    store.shipments.unshift(newOrder);
+
     if (typeof recordMerchantShipmentToMemory === 'function') {
         recordMerchantShipmentToMemory(newOrder);
     }
 
-    // إغلاق المودال وتحديث الواجهة بالكامل
     const modal = document.getElementById('newOrderModal');
     if (modal) {
         modal.classList.add('hidden');
-        // تفريغ الحقول بعد الإغلاق
-        const form = document.getElementById('saveNewOrderForm') || event.target;
-        if (form) form.reset();
+        const form = document.getElementById('saveNewOrderForm') || event?.target;
+        if (form && typeof form.reset === 'function') form.reset();
         const customInput = document.getElementById('customMerchantInput');
         if (customInput) customInput.classList.add('hidden');
     }
-    
+
+    try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') {
+        try { await saveData(store); } catch (e) {}
+    }
+
     if (typeof renderOverviewStats === 'function') renderOverviewStats();
     if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
     if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
 
-    showNotification("تم تصحيح العنوان عبر الخرائط وإضافة الشحنة بنجاح 🚀", "success");
+    if (typeof showNotification === 'function') {
+        showNotification("تم تصحيح العنوان عبر الخرائط وإضافة الشحنة بنجاح 🚀", "success");
+    }
 
-    // 4. إرسال الأوردر للسيرفر سحابياً في الخلفية
     try {
-        const res = await fetch(`${API_BASE_URL}/shipments`, {
+        const base = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+            ? String(API_BASE_URL).replace(/\/+$/, '')
+            : getResolvedApiBase();
+        const endpoint = base.endsWith('/api') ? `${base}/shipments` : `${base}/api/shipments`;
+
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ shipments: [newOrder] })
@@ -3342,60 +3630,63 @@ async function saveNewOrder(event) {
         console.error("Sync Error:", err);
     }
 }
+window.saveNewOrder = saveNewOrder;
 
 // مودال اضافة شحنة جديدة - النسخة المتعدلة
 function openNewOrderModal() {
-  const modal = document.getElementById('newOrderModal');
-  if (!modal) return;
+    const modal = document.getElementById('newOrderModal');
+    if (!modal) return;
 
-  // تصفير الفورم عشان بيانات الشحنة القديمة متفضلش
-  const form = document.getElementById('newOrderForm');
-  if (form) form.reset();
+    const form = document.getElementById('newOrderForm');
+    if (form) form.reset();
 
-  modal.classList.remove('hidden');
+    modal.classList.remove('hidden');
 
-  if (typeof populateMerchantDropdowns === 'function') {
-    populateMerchantDropdowns();
-  }
+    if (typeof populateMerchantDropdowns === 'function') {
+        populateMerchantDropdowns();
+    }
 }
 
 function closeNewOrderModal() {
-  const modal = document.getElementById('newOrderModal');
-  if (modal) modal.classList.add('hidden');
+    const modal = document.getElementById('newOrderModal');
+    if (modal) modal.classList.add('hidden');
 }
 
-// سطر واحد بس - امسح التكرار اللي كان عندك سطرين
 window.openNewOrderModal = openNewOrderModal;
 window.closeNewOrderModal = closeNewOrderModal;
 
+function resolveRatesEndpoint(baseUrl) {
+    const cleanBase = String(baseUrl || 'https://safira-logistic.vercel.app/api').replace(/\/+$/, '');
+    return cleanBase.endsWith('/api') ? `${cleanBase}/rates` : `${cleanBase}/api/rates`;
+}
 
 async function getData() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const base = window.API_URL || window.API_BASE_URL || 'https://safira-logistic.vercel.app/api';
+
     // 1. اقرا المحلي الاول - ده اللي فيه اخر حاجة حفظتها انت
     let localData = { rates: [], courierRates: [], shipments: [] };
     try {
         const local = localStorage.getItem('app_shipping_data');
-        if (local) localData = JSON.parse(local);
-    } catch(e){}
+        if (local) localData = JSON.parse(local) || localData;
+    } catch (e) {}
 
     // 2. حاول تجيب السحابي
     try {
-        const response = await fetch(`${base}/rates`);
+        const response = await fetch(resolveRatesEndpoint(base), { cache: 'no-store' });
         if (response.ok) {
-            const result = await response.json();
+            const result = await response.json().catch(() => ({}));
             const serverData = {
-                rates: result.rates || result.data?.rates || [],
-                courierRates: result.courierRates || result.data?.courierRates || [],
-                shipments: result.shipments || result.data?.shipments || []
+                rates: Array.isArray(result?.rates) ? result.rates : (Array.isArray(result?.data?.rates) ? result.data.rates : []),
+                courierRates: Array.isArray(result?.courierRates) ? result.courierRates : (Array.isArray(result?.data?.courierRates) ? result.data.courierRates : []),
+                shipments: Array.isArray(result?.shipments) ? result.shipments : (Array.isArray(result?.data?.shipments) ? result.data.shipments : [])
             };
-            // لو السيرفر فاضي والمحلي فيه بيانات - خد المحلي، متاخدش الفاضي
-            if (serverData.rates.length === 0 && localData.rates?.length > 0) serverData.rates = localData.rates;
-            if (serverData.courierRates.length === 0 && localData.courierRates?.length > 0) serverData.courierRates = localData.courierRates;
-            if (serverData.shipments.length === 0 && localData.shipments?.length > 0) serverData.shipments = localData.shipments;
 
-            // ادمج باقي الحقول من المحلي عشان getData كانت بتمسح كل حاجة تانية زي المناديب
-            const merged = { ...localData, ...serverData };
-            // لو السيرفر فيه شحنات اكتر خدها، لو المحلي فيه اسعار اكتر خدها
+            if (serverData.rates.length === 0 && Array.isArray(localData.rates) && localData.rates.length > 0) serverData.rates = localData.rates;
+            if (serverData.courierRates.length === 0 && Array.isArray(localData.courierRates) && localData.courierRates.length > 0) serverData.courierRates = localData.courierRates;
+            if (serverData.shipments.length === 0 && Array.isArray(localData.shipments) && localData.shipments.length > 0) serverData.shipments = localData.shipments;
+
+            const merged = { ...store, ...localData, ...serverData };
             if ((localData.rates?.length || 0) > (serverData.rates?.length || 0)) merged.rates = localData.rates;
             if ((localData.courierRates?.length || 0) > (serverData.courierRates?.length || 0)) merged.courierRates = localData.courierRates;
 
@@ -3405,56 +3696,58 @@ async function getData() {
     } catch (err) {
         console.error("خطأ في الجلب السحابي:", err);
     }
-    
-    // لو السيرفر مردش خالص - ارجع للمحلي
-    window.appData = localData;
-    return localData;
+
+    const fallback = { ...store, ...localData };
+    window.appData = fallback;
+    return fallback;
 }
 window.getData = getData;
 
 async function saveData(data) {
-  const payload = Object.assign({}, data || {});
-  if (!Array.isArray(payload.statusRules)) {
-    payload.statusRules = Array.isArray(window.appData?.statusRules)
-      ? window.appData.statusRules
-      : [];
-  }
+    const payload = Object.assign({}, data || {});
+    if (!Array.isArray(payload.statusRules)) {
+        payload.statusRules = Array.isArray(window.appData?.statusRules)
+            ? window.appData.statusRules
+            : [];
+    }
 
-  window.appData = payload;
-  try {
-    localStorage.setItem("app_shipping_data", JSON.stringify(payload));
-  } catch (e) {}
+    window.appData = payload;
+    try {
+        localStorage.setItem("app_shipping_data", JSON.stringify(payload));
+    } catch (e) {}
 
-  const apiBase = window.API_URL || window.API_BASE_URL || "https://safira-logistic.vercel.app/api";
-  try {
-    const res = await fetch(`${apiBase}/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) console.error("SYNC FAILED:", res.status);
-    else console.log("SYNC OK - اتحفظ سحابي في main_sync");
-  } catch (e) {
-    console.error("Sync Error:", e);
-  }
+    const apiBase = String(window.API_URL || window.API_BASE_URL || "https://safira-logistic.vercel.app/api").replace(/\/+$/, '');
+    const syncEndpoint = apiBase.endsWith('/api') ? `${apiBase}/sync` : `${apiBase}/api/sync`;
 
-  try {
-    await fetch(`${apiBase}/rates`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        rates: payload.rates || [],
-        courierRates: payload.courierRates || [],
-        statusRules: payload.statusRules || []
-      })
-    });
-  } catch (e) {}
+    try {
+        const res = await fetch(syncEndpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) console.error("SYNC FAILED:", res.status);
+        else console.log("SYNC OK - اتحفظ سحابي في main_sync");
+    } catch (e) {
+        console.error("Sync Error:", e);
+    }
 
-  window.saveData = saveData;
+    try {
+        await fetch(resolveRatesEndpoint(apiBase), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                rates: payload.rates || [],
+                courierRates: payload.courierRates || [],
+                statusRules: payload.statusRules || []
+            })
+        });
+    } catch (e) {}
 }
+window.saveData = saveData;
 
 // التحكم في تحديد الشحنات
 function handleReturnCheckboxChange(checkbox, shipmentId) {
+    if (!checkbox) return;
     if (checkbox.checked) {
         selectedReturnShipmentIds.add(String(shipmentId));
     } else {
@@ -3462,36 +3755,43 @@ function handleReturnCheckboxChange(checkbox, shipmentId) {
     }
     updateReturnFinancialSummary();
 }
+window.handleReturnCheckboxChange = handleReturnCheckboxChange;
 
 function toggleAllReturnCheckboxes(selectStatus) {
     const checkboxes = document.querySelectorAll('#merchantReturnsTableBody input[type="checkbox"]');
     checkboxes.forEach(cb => {
-        cb.checked = selectStatus;
+        cb.checked = Boolean(selectStatus);
         const sId = cb.value;
         if (selectStatus) selectedReturnShipmentIds.add(String(sId));
         else selectedReturnShipmentIds.delete(String(sId));
     });
     updateReturnFinancialSummary();
 }
+window.toggleAllReturnCheckboxes = toggleAllReturnCheckboxes;
 
 // حساب إجمالي الخصم (COD + شحن)
 function updateReturnFinancialSummary() {
     const summaryEl = document.getElementById('returnFinancialSummary');
     if (!summaryEl) return;
 
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+
     let totalCOD = 0;
     let totalShipping = 0;
-    let count = selectedReturnShipmentIds.size;
+    const count = selectedReturnShipmentIds.size;
 
     selectedReturnShipmentIds.forEach(id => {
-        const s = (appData.shipments || []).find(x => String(x.id || x._id || x.waybill) === String(id));
+        const s = shipmentsList.find(x => x && String(x.id || x._id || x.waybill) === String(id));
         if (s) {
-            totalCOD += Number(s.amount || s.cod || 0);
-            totalShipping += Number(s.mShip || s.shippingFee || 50);
+            const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.amount ?? s.cod, 0) : (Number(s.amount || s.cod || 0) || 0);
+            const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.mShip ?? s.shippingFee, 50) : (Number(s.mShip || s.shippingFee || 50) || 0);
+            totalCOD += codVal;
+            totalShipping += shipVal;
         }
     });
 
-    let totalDeduction = totalCOD + totalShipping;
+    const totalDeduction = totalCOD + totalShipping;
 
     if (count === 0) {
         summaryEl.innerHTML = `⚠️ لم يتم تحديد أي شحنات للاسترداد.`;
@@ -3504,98 +3804,120 @@ function updateReturnFinancialSummary() {
         🔻 <b>إجمالي المبلغ المخصوم من محفظة التاجر:</b> <span class="text-rose-700 text-sm font-black">${totalDeduction} ج.م</span>
     `;
 }
+window.updateReturnFinancialSummary = updateReturnFinancialSummary;
 
 // تنفيذ عملية التسليم والخصم وتحديث returnLogs
 function processMerchantReturnsHandover() {
+    if (typeof hasPermission === 'function' && !hasPermission('settle')) {
+        if (typeof showNotification === 'function') {
+            showNotification("ليس لديك صلاحية تسليم المرتجعات والتسوية المالية", "error");
+        }
+        return;
+    }
+
     if (selectedReturnShipmentIds.size === 0) {
-        showNotification("يرجى تحديد شحنة واحدة على الأقل", "error");
+        if (typeof showNotification === 'function') showNotification("يرجى تحديد شحنة واحدة على الأقل", "error");
         return;
     }
 
     if (!confirm(`هل أنت متأكد من تسليم الشحنات المحددة للتاجر (${activeReturnMerchant}) وخصم المستحقات تلقائياً من محفظته؟`)) return;
 
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    window.appData = store;
+
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'الإدارة';
     let totalDeductedAmount = 0;
     let processedCount = 0;
 
-    (appData.shipments || []).forEach(s => {
+    store.shipments.forEach(s => {
+        if (!s) return;
         const sId = String(s.id || s._id || s.waybill);
         if (selectedReturnShipmentIds.has(sId)) {
             s.assignedToMerchant = true;
             s.merchantHandoverAt = new Date().toISOString();
-            s.merchantHandoverBy = (currentUser && currentUser.name) ? currentUser.name : 'الإدارة';
+            s.merchantHandoverBy = actor;
             s.status = 'تم التسليم للتاجر';
 
-            let cod = Number(s.amount || s.cod || 0);
-            let ship = Number(s.mShip || s.shippingFee || 50);
+            if (typeof appendShipmentLifecycleEvent === 'function') {
+                appendShipmentLifecycleEvent(s, 'return_handed_to_merchant', actor, { merchant: activeReturnMerchant });
+            }
+
+            const cod = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.amount ?? s.cod, 0) : (Number(s.amount || s.cod || 0) || 0);
+            const ship = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.mShip ?? s.shippingFee, 50) : (Number(s.mShip || s.shippingFee || 50) || 0);
             totalDeductedAmount += (cod + ship);
             processedCount++;
         }
     });
 
-    // تسجيل العملية في returnLogs
-    if (!appData.returnLogs) appData.returnLogs = [];
-    appData.returnLogs.push({
+    if (!Array.isArray(store.returnLogs)) store.returnLogs = [];
+    store.returnLogs.push({
         id: 'RET-' + Date.now(),
         merchant: activeReturnMerchant,
         count: processedCount,
         totalDeducted: totalDeductedAmount,
-        by: (currentUser && currentUser.name) ? currentUser.name : 'الإدارة',
+        by: actor,
         date: new Date().toLocaleString('ar-EG')
     });
 
-    // خصم المبلغ من محفظة التاجر لو مسجل في appData.merchants
-    if (appData.merchants) {
-        const merchantObj = appData.merchants.find(m => m.name === activeReturnMerchant);
+    if (Array.isArray(store.merchants)) {
+        const merchantObj = store.merchants.find(m => m && m.name === activeReturnMerchant);
         if (merchantObj) {
-            merchantObj.wallet = (Number(merchantObj.wallet) || 0) - totalDeductedAmount;
+            const currentWallet = typeof parseNumericAmount === 'function' ? parseNumericAmount(merchantObj.wallet, 0) : (Number(merchantObj.wallet) || 0);
+            merchantObj.wallet = currentWallet - totalDeductedAmount;
         }
     }
 
-    // حفظ وتحديث الواجهة
-    if (typeof saveData === 'function') saveData(appData);
-    
+    try { localStorage.setItem('app_shipping_data', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') saveData(store);
+
     document.getElementById('merchantReturnsHubModal')?.remove();
-    showNotification(`تم تسليم ${processedCount} شحنة للتاجر وخصم ${totalDeductedAmount} ج.م من محفظته بنجاح 🚀`, "success");
-    
+    if (typeof showNotification === 'function') {
+        showNotification(`تم تسليم ${processedCount} شحنة للتاجر وخصم ${totalDeductedAmount} ج.م من محفظته بنجاح 🚀`, "success");
+    }
+
     if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
 }
+window.processMerchantReturnsHandover = processMerchantReturnsHandover;
 
 // عرض سجل الـ returnLogs للتاجر
 function renderReturnLogsList(merchantName) {
-    if (!appData.returnLogs || appData.returnLogs.length === 0) return 'لا توجد عمليات تسليم سابقة مسجلة.';
-    
-    const logs = appData.returnLogs.filter(l => l.merchant === merchantName);
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (!Array.isArray(store.returnLogs) || store.returnLogs.length === 0) return 'لا توجد عمليات تسليم سابقة مسجلة.';
+
+    const logs = store.returnLogs.filter(l => l && l.merchant === merchantName);
     if (logs.length === 0) return 'لا توجد عمليات تسليم سابقة لهذا التاجر.';
 
     return logs.map(l => `
         <div>• تم تسليم <b>${l.count} شحنة</b> - خصم إجمالي <b>${l.totalDeducted} ج.م</b> بواسطة (${l.by}) بتاريخ [${l.date}]</div>
     `).join('');
 }
-window.openMerchantReturnsHubCard = openMerchantReturnsHubCard;
+window.renderReturnLogsList = renderReturnLogsList;
 
 // ==========================================
 // تقارير نسبة المرتجع لكل تاجر ومنطقة
 // ==========================================
 function calculateReturnAnalytics() {
-    const shipments = appData.shipments || [];
-    if (shipments.length === 0) return { merchantsReport: {}, regionsReport: {} };
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const shipments = Array.isArray(store.shipments) ? store.shipments : [];
+    if (shipments.length === 0) return { merchantsReport: [], regionsReport: {} };
 
-    let merchantsStats = {};
-    let regionsStats = {};
+    const merchantsStats = {};
+    const regionsStats = {};
 
     shipments.forEach(s => {
-        let merchant = s.merchant || s.customMerchant || 'غير محدد';
-        let region = s.city || s.governorate || 'القاهرة';
-        let isReturn = (s.status === 'مرتجع' || s.status === 'رفض الاستلام' || s.status === 'ملغي' || (s.status || '').includes('مرتجع'));
+        if (!s || s.isDeleted) return;
+        const merchant = s.merchant?.name || s.merchant || s.customMerchant || 'غير محدد';
+        const region = s.city || s.governorate || 'القاهرة';
+        const st = String(s.status || '');
+        const isReturn = (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st.includes('مرتجع'));
 
-        // إحصائيات التجار
         if (!merchantsStats[merchant]) {
             merchantsStats[merchant] = { total: 0, returns: 0 };
         }
         merchantsStats[merchant].total++;
         if (isReturn) merchantsStats[merchant].returns++;
 
-        // إحصائيات المناطق والمحافظات
         if (!regionsStats[region]) {
             regionsStats[region] = { total: 0, returns: 0 };
         }
@@ -3603,17 +3925,15 @@ function calculateReturnAnalytics() {
         if (isReturn) regionsStats[region].returns++;
     });
 
-    // حساب النسب المئوية للمرتجعات لكل تاجر
-    let merchantsReport = Object.keys(merchantsStats).map(m => {
-        let stat = merchantsStats[m];
-        let percentage = ((stat.returns / stat.total) * 100).toFixed(1);
+    const merchantsReport = Object.keys(merchantsStats).map(m => {
+        const stat = merchantsStats[m];
+        const percentage = stat.total > 0 ? ((stat.returns / stat.total) * 100).toFixed(1) : '0.0';
         return { name: m, total: stat.total, returns: stat.returns, returnRate: percentage };
     });
 
-    // حساب النسب المئوية للمرتجعات لكل منطقة
-    let regionsReport = Object.keys(regionsStats).map(r => {
-        let stat = regionsStats[r];
-        let percentage = ((stat.returns / stat.total) * 100).toFixed(1);
+    const regionsReport = Object.keys(regionsStats).map(r => {
+        const stat = regionsStats[r];
+        const percentage = stat.total > 0 ? ((stat.returns / stat.total) * 100).toFixed(1) : '0.0';
         return { name: r, total: stat.total, returns: stat.returns, returnRate: percentage };
     });
 
@@ -3626,6 +3946,8 @@ function renderReturnAnalyticsUI(containerId) {
     if (!container) return;
 
     const { merchantsReport, regionsReport } = calculateReturnAnalytics();
+    const safeMerchants = Array.isArray(merchantsReport) ? merchantsReport : [];
+    const safeRegions = Array.isArray(regionsReport) ? regionsReport : [];
 
     container.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -3635,7 +3957,7 @@ function renderReturnAnalyticsUI(containerId) {
                     <i class="fa-solid fa-store text-safira-600"></i> نسبة المرتجعات لكل تاجر
                 </h3>
                 <div class="divide-y max-h-60 overflow-y-auto">
-                    ${merchantsReport.map(m => `
+                    ${safeMerchants.map(m => `
                         <div class="py-2.5 flex justify-between items-center text-xs">
                             <div>
                                 <span class="font-bold text-slate-800 block">${m.name}</span>
@@ -3655,7 +3977,7 @@ function renderReturnAnalyticsUI(containerId) {
                     <i class="fa-solid fa-map-location-dot text-safira-600"></i> نسبة المرتجعات لكل منطقة ومحافظة
                 </h3>
                 <div class="divide-y max-h-60 overflow-y-auto">
-                    ${regionsReport.map(r => `
+                    ${safeRegions.map(r => `
                         <div class="py-2.5 flex justify-between items-center text-xs">
                             <div>
                                 <span class="font-bold text-slate-800 block">${r.name}</span>
@@ -3672,87 +3994,92 @@ function renderReturnAnalyticsUI(containerId) {
     `;
 }
 window.calculateReturnAnalytics = calculateReturnAnalytics;
-window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;    
-
-
-
+window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;
 
 // ===== جدول اعتماد المرتجع من المندوب - جديد =====
 function isWarehouseReturnApproved(s) {
-  if (!s) return false;
-  return Boolean(
-    s.warehouseApproved ||
-    s.warehouseReturnStatus === 'approved' ||
-    s.status === 'في المخزن'
-  );
+    if (!s) return false;
+    return Boolean(
+        s.warehouseApproved ||
+        s.warehouseReturnStatus === 'approved' ||
+        s.status === 'في المخزن'
+    );
+}
+window.isWarehouseReturnApproved = isWarehouseReturnApproved;
+
+if (typeof formatDateTime !== "function") {
+    function formatDateTime(val) {
+        if (!val) return "-";
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return String(val);
+        return d.toLocaleString("ar-EG", {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit"
+        });
+    }
 }
 
 // ====== جدول اعتماد المرتجع من المندوب - جديد ======
-function renderWarehouseReturnsTable(){
-  var el = document.getElementById('warehouseReturnsTable');
-  if(!el) return;
-  var q = (document.getElementById('wrApproveSearch')?.value||'').trim();
-  var st = document.getElementById('wrApproveStatusFilter')?.value||'';
-  var cf = document.getElementById('wrApproveCourierFilter')?.value||'';
+function renderWarehouseReturnsTable() {
+    const el = document.getElementById('warehouseReturnsTable');
+    if (!el) return;
 
-  var list = typeof getWarehouseReturns==='function' ? getWarehouseReturns() : (appData.shipments||[]);
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const q = (document.getElementById('wrApproveSearch')?.value || '').trim();
+    const st = document.getElementById('wrApproveStatusFilter')?.value || '';
+    const cf = document.getElementById('wrApproveCourierFilter')?.value || '';
 
-  // فلتر المناديب
-  var cfEl = document.getElementById('wrApproveCourierFilter');
-  if(cfEl && cfEl.options.length<=1){
-    var couriers = [...new Set(list.map(s=>s.courier||s.courierName).filter(Boolean))];
-    couriers.forEach(c=>{ var o=document.createElement('option'); o.value=c; o.textContent=c; cfEl.appendChild(o); });
-  }
+    const list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : (store.shipments || []);
 
- var filtered = list.filter(s => {
-    var isApproved = isWarehouseReturnApproved(s);
-    if (st === 'pending' && isApproved) return false;
-    if (st === 'approved' && !isApproved) return false;
-    if (cf && (s.courier || s.courierName) !== cf) return false;
-    if (q && !((s.code || s.id || '').toString().includes(q))) return false;
-    return true;
-  });
+    const cfEl = document.getElementById('wrApproveCourierFilter');
+    if (cfEl && cfEl.options.length <= 1) {
+        const couriers = [...new Set(list.map(s => s && (s.courier || s.courierName)).filter(Boolean))];
+        couriers.forEach(c => {
+            const o = document.createElement('option');
+            o.value = c;
+            o.textContent = c;
+            cfEl.appendChild(o);
+        });
+    }
 
-  var pendEl = document.getElementById('wrPendingCount');
-  var apprEl = document.getElementById('wrApprovedCount');
-  if (pendEl) pendEl.textContent = list.filter(s => !isWarehouseReturnApproved(s)).length;
-  if (apprEl) apprEl.textContent = list.filter(s => isWarehouseReturnApproved(s)).length;
-
-  el.innerHTML = filtered.map(function (s) {
-    var code = s.code || s.id;
-    var isApproved = isWarehouseReturnApproved(s);
-    return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-green-50/40' : '') + '">'
-        + '<td class="p-2.5 font-bold">'+code+'</td>'
-      + '<td class="p-2.5">'+(s.merchant||s.merchantName||'-')+'</td>'
-      + '<td class="p-2.5">'+(s.customer||s.customerName||'-')+' / '+(s.phone||s.customerPhone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td>'
-      + '<td class="p-2.5">'+(s.courier||s.courierName||'-')+'</td>'
-      + '<td class="p-2.5">'+(s.returnReason||s.status)+' - '+(s.notes||s.note||'')+'</td>'
-      + '<td class="p-2.5 font-bold">'+(s.cod||s.amount||0)+'</td>'
-      + '<td class="p-2.5">'+formatDateTime(s.courierChangedAt||s.statusChangedAt||s.returnedAt)+'</td>'
-      + '<td class="p-2.5 font-bold">'+formatDateTime(s.warehouseApprovedAt||s.approvedAt)+'</td>'
-      + '<td class="p-2.5">'+(s.warehouseApprovedBy||s.approvedBy||'-')+'</td>'
-      + '<td class="p-2.5"><span class="'+(isApproved?'text-green-700 bg-green-100 px-2 py-1 rounded':'text-amber-700 bg-amber-100 px-2 py-1 rounded')+'">'+(isApproved?'تم الاعتماد ✅':'بانتظار الاعتماد')+'</span></td>'
-      + '<td class="p-2.5"><select onchange="changeWarehouseReturnStatus(\''+code+'\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option><option>رفض الاستلام</option><option>مرتجع</option><option>تهرب عند الوصول</option><option>تعذر الوصول</option><option>مؤجل 7 ايام</option><option>تم التسليم</option></select></td>'
-      + '<td class="p-2.5 text-center">'+(isApproved ? '<span class="text-green-600 font-bold text-[11px]">معتمد<br>'+formatDateTime(s.warehouseApprovedAt)+'<br>'+(s.warehouseApprovedBy||'')+'</span>' : '<button onclick="approveWarehouseReturn(\''+code+'\')" class="bg-green-600 text-white px-3 py-1.5 rounded-lg font-bold">اعتماد</button>')+'</td>'
-      + '</tr>';
-  }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
-}
-
-
-if (typeof formatDateTime !== "function") {
-  function formatDateTime(val) {
-    if (!val) return "-";
-    const d = new Date(val);
-    if (Number.isNaN(d.getTime())) return String(val);
-    return d.toLocaleString("ar-EG", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit"
+    const filtered = list.filter(s => {
+        if (!s) return false;
+        const isApproved = isWarehouseReturnApproved(s);
+        if (st === 'pending' && isApproved) return false;
+        if (st === 'approved' && !isApproved) return false;
+        if (cf && (s.courier || s.courierName) !== cf) return false;
+        if (q && !((s.code || s.id || '').toString().includes(q))) return false;
+        return true;
     });
-  }
+
+    const pendEl = document.getElementById('wrPendingCount');
+    const apprEl = document.getElementById('wrApprovedCount');
+    if (pendEl) pendEl.textContent = list.filter(s => s && !isWarehouseReturnApproved(s)).length;
+    if (apprEl) apprEl.textContent = list.filter(s => s && isWarehouseReturnApproved(s)).length;
+
+    el.innerHTML = filtered.map(function (s) {
+        const code = s.code || s.id;
+        const isApproved = isWarehouseReturnApproved(s);
+        return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-green-50/40' : '') + '">'
+            + '<td class="p-2.5 font-bold">' + code + '</td>'
+            + '<td class="p-2.5">' + (s.merchant || s.merchantName || '-') + '</td>'
+            + '<td class="p-2.5">' + (s.customer || s.customerName || '-') + ' / ' + (s.phone || s.customerPhone || '-') + ' / ' + (s.area || '') + ' / ' + (s.city || '') + '</td>'
+            + '<td class="p-2.5">' + (s.courier || s.courierName || '-') + '</td>'
+            + '<td class="p-2.5">' + (s.returnReason || s.status) + ' - ' + (s.notes || s.note || '') + '</td>'
+            + '<td class="p-2.5 font-bold">' + (s.cod || s.amount || 0) + '</td>'
+            + '<td class="p-2.5">' + formatDateTime(s.courierChangedAt || s.statusChangedAt || s.returnedAt) + '</td>'
+            + '<td class="p-2.5 font-bold">' + formatDateTime(s.warehouseApprovedAt || s.approvedAt) + '</td>'
+            + '<td class="p-2.5">' + (s.warehouseApprovedBy || s.approvedBy || '-') + '</td>'
+            + '<td class="p-2.5"><span class="' + (isApproved ? 'text-green-700 bg-green-100 px-2 py-1 rounded' : 'text-amber-700 bg-amber-100 px-2 py-1 rounded') + '">' + (isApproved ? 'تم الاعتماد ✅' : 'بانتظار الاعتماد') + '</span></td>'
+            + '<td class="p-2.5"><select onchange="changeWarehouseReturnStatus(\'' + code + '\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option><option>رفض الاستلام</option><option>مرتجع</option><option>تهرب عند الوصول</option><option>تعذر الوصول</option><option>مؤجل 7 ايام</option><option>تم التسليم</option></select></td>'
+            + '<td class="p-2.5 text-center">' + (isApproved ? '<span class="text-green-600 font-bold text-[11px]">معتمد<br>' + formatDateTime(s.warehouseApprovedAt) + '<br>' + (s.warehouseApprovedBy || '') + '</span>' : '<button type="button" onclick="approveWarehouseReturn(\'' + code + '\')" class="bg-green-600 text-white px-3 py-1.5 rounded-lg font-bold">اعتماد</button>') + '</td>'
+            + '</tr>';
+    }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
 }
+window.renderWarehouseReturnsTable = renderWarehouseReturnsTable;
 
 function refreshDistributionAndWarehouseUI() {
     const masterCb = document.getElementById('selectAllShipments');
@@ -3774,6 +4101,7 @@ function refreshDistributionAndWarehouseUI() {
         updateSelectionStats();
     }
 }
+window.refreshDistributionAndWarehouseUI = refreshDistributionAndWarehouseUI;
 
 if (typeof bulkTransferToCourier === 'function') {
     window.bulkTransferToCourier = bulkTransferToCourier;
@@ -3784,11 +4112,12 @@ if (typeof bulkTransferToCourier === 'function') {
 // ==========================================
 function getWarehouseCouriers() {
     let list = [];
-    if (typeof appData !== 'undefined' && appData) {
-        if (Array.isArray(appData.couriers)) list = list.concat(appData.couriers);
-        if (appData.users && Array.isArray(appData.users.couriers)) list = list.concat(appData.users.couriers);
-        if (Array.isArray(appData.users)) {
-            list = list.concat(appData.users.filter(u => u && (u.role === 'courier' || u.type === 'courier')));
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    if (store) {
+        if (Array.isArray(store.couriers)) list = list.concat(store.couriers);
+        if (store.users && Array.isArray(store.users.couriers)) list = list.concat(store.users.couriers);
+        if (Array.isArray(store.users)) {
+            list = list.concat(store.users.filter(u => u && (u.role === 'courier' || u.type === 'courier')));
         }
     }
     const seen = new Set();
@@ -3800,6 +4129,7 @@ function getWarehouseCouriers() {
         return true;
     });
 }
+window.getWarehouseCouriers = getWarehouseCouriers;
 
 function getShipmentMerchantName(s) {
     if (!s) return '-';
@@ -3808,12 +4138,41 @@ function getShipmentMerchantName(s) {
     }
     return s.merchant || s.store || s.merchantName || '-';
 }
+window.getShipmentMerchantName = getShipmentMerchantName;
+
+function escapeHtmlText(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// دالة لتعبئة قائمة المناديب للتحويل الجماعي
+function populateBulkCourierDropdown() {
+    const bulkSelect = document.getElementById('bulkCourierSelect');
+    if (!bulkSelect) return;
+
+    const couriersList = getWarehouseCouriers();
+
+    bulkSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
+        couriersList.map(c => {
+            const labelName = c.name || c.username || '';
+            const regionLabel = c.region || c.area || 'عام';
+            const cityLabel = c.city || 'القاهرة';
+            const phoneLabel = c.phone || '';
+            return `<option value="${escapeHtmlText(labelName)}">${escapeHtmlText(labelName)} (${escapeHtmlText(regionLabel)} - ${escapeHtmlText(cityLabel)}) [${escapeHtmlText(phoneLabel)}]</option>`;
+        }).join('');
+}
+window.populateBulkCourierDropdown = populateBulkCourierDropdown;
 
 function renderWarehouseTables() {
     const upperTableBody = document.getElementById('logisticDistributionTableBody') || document.getElementById('logistic-distribution-table-body');
     if (!upperTableBody) return;
 
-    let shipments = (typeof appData !== 'undefined' && Array.isArray(appData.shipments)) ? appData.shipments : (window.allShipments || []);
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    let shipments = (store && Array.isArray(store.shipments)) ? store.shipments : (window.allShipments || []);
 
     // 🚀 الفلتر القاطع: استبعاد الشحنات المحذوفة أو الخارجة مع المندوب أو المنتهية أو المرتجعة فقط
     shipments = shipments.filter(s => {
@@ -3830,6 +4189,7 @@ function renderWarehouseTables() {
         upperTableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد شحنات متاحة في المخزن حالياً</td></tr>`;
         const c0 = document.getElementById('statTotalCount'); if (c0) c0.textContent = '0';
         const a0 = document.getElementById('statTotalAmount'); if (a0) a0.textContent = '0 ج.م';
+        populateBulkCourierDropdown();
         return;
     }
 
@@ -3846,25 +4206,28 @@ function renderWarehouseTables() {
 
         return `
         <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${sid}" onchange="updateSelectedWarehouseTotals()"></td>
-            <td class="p-3 font-mono font-bold text-slate-800">${waybill}<br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span></td>
-            <td class="p-3 font-bold text-slate-700">${merchantName}</td>
+            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${escapeHtmlText(sid)}" onchange="updateSelectedWarehouseTotals()"></td>
+            <td class="p-3 font-mono font-bold text-slate-800">${escapeHtmlText(waybill)}<br><span class="text-[10px] text-slate-400">إضافة: ${escapeHtmlText(addedTime)}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${escapeHtmlText(addedByWho)}</span></td>
+            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(merchantName)}</td>
             <td class="p-3">
-                <div class="font-bold text-slate-800">${s.customer || s.customerName || s.recipientName || '-'}</div>
-                <div class="text-[11px] text-slate-500">📞 ${s.phone || s.customerPhone || '-'} | 📍 ${s.city || 'القاهرة'}</div>
-                <div class="text-[11px] text-slate-700 font-semibold">${detailedAddr}</div>
+                <div class="font-bold text-slate-800">${escapeHtmlText(s.customer || s.customerName || s.recipientName || '-')}</div>
+                <div class="text-[11px] text-slate-500">📞 ${escapeHtmlText(s.phone || s.customerPhone || '-')} | 📍 ${escapeHtmlText(s.city || 'القاهرة')}</div>
+                <div class="text-[11px] text-slate-700 font-semibold">${escapeHtmlText(detailedAddr)}</div>
             </td>
-            <td class="p-3 font-black text-emerald-600">${amountVal} ج.م</td>
-            <td class="p-3 font-bold text-slate-700">${mShipVal} ج.م</td>
-            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${notesVal}</div></td>
+            <td class="p-3 font-black text-emerald-600">${escapeHtmlText(amountVal)} ج.م</td>
+            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(mShipVal)} ج.م</td>
+            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${escapeHtmlText(notesVal)}</div></td>
             <td class="p-3">
-                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${sid}">
+                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${escapeHtmlText(sid)}">
                     <option value="">اختر مندوب...</option>
-                    ${couriersList.map(c => `<option value="${c.name || c.username}">${c.name || c.username} (${c.phone || ''})</option>`).join('')}
+                    ${couriersList.map(c => {
+                        const cName = c.name || c.username || '';
+                        return `<option value="${escapeHtmlText(cName)}">${escapeHtmlText(cName)} (${escapeHtmlText(c.phone || '')})</option>`;
+                    }).join('')}
                 </select>
             </td>
             <td class="p-3 text-center">
-                <button onclick="assignSingleCourier('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
+                <button type="button" onclick="assignSingleCourier('${escapeHtmlText(sid)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
             </td>
         </tr>
     `;
@@ -3878,10 +4241,11 @@ function renderWarehouseTables() {
         const totalAmt = shipments.reduce((sum, s) => sum + (Number(s.amount || s.cod || s.cost || s.total) || 0), 0);
         statTotalAmount.textContent = totalAmt.toLocaleString() + ' ج.م';
     }
+
+    populateBulkCourierDropdown();
 }
 window.renderWarehouseTables = renderWarehouseTables;
 window.renderLogisticDistributionTable = renderWarehouseTables;
-
 
 // ==========================================
 // دوال البحث والفلترة الذكية لشحنات المخزن
@@ -3889,7 +4253,8 @@ window.renderLogisticDistributionTable = renderWarehouseTables;
 function filterWarehouseShipments() {
     const searchEl = document.getElementById('warehouseSearchInput');
     const query = searchEl ? searchEl.value.toLowerCase().trim() : '';
-    const shipments = (typeof appData !== 'undefined' && Array.isArray(appData.shipments)) ? appData.shipments : (window.allShipments || []);
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const shipments = (store && Array.isArray(store.shipments)) ? store.shipments : (window.allShipments || []);
 
     if (!shipments || shipments.length === 0) return;
 
@@ -3914,26 +4279,27 @@ function filterWarehouseShipments() {
         const amount = String(s.amount || s.cod || s.cost || s.total || '').toLowerCase();
 
         return id.includes(query) ||
-               merchant.includes(query) ||
-               customer.includes(query) ||
-               city.includes(query) ||
-               phone.includes(query) ||
-               address.includes(query) ||
-               amount.includes(query);
+            merchant.includes(query) ||
+            customer.includes(query) ||
+            city.includes(query) ||
+            phone.includes(query) ||
+            address.includes(query) ||
+            amount.includes(query);
     });
 
     renderFilteredWarehouseTable(filteredShipments);
 }
+window.filterWarehouseShipments = filterWarehouseShipments;
 
 function renderFilteredWarehouseTable(shipmentsToRender) {
     const upperTableBody = document.getElementById('logisticDistributionTableBody') ||
-                           document.getElementById('warehouseDistributionTableBody');
+        document.getElementById('warehouseDistributionTableBody');
 
     if (!upperTableBody) return;
 
     const couriersList = getWarehouseCouriers();
 
-    if (shipmentsToRender.length === 0) {
+    if (!Array.isArray(shipmentsToRender) || shipmentsToRender.length === 0) {
         upperTableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد نتائج مطابقة للبحث</td></tr>`;
         const c0 = document.getElementById('statTotalCount'); if (c0) c0.textContent = '0';
         const a0 = document.getElementById('statTotalAmount'); if (a0) a0.textContent = '0 ج.م';
@@ -3953,25 +4319,28 @@ function renderFilteredWarehouseTable(shipmentsToRender) {
 
         return `
         <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${sid}" onchange="updateSelectedWarehouseTotals()"></td>
-            <td class="p-3 font-mono font-bold text-slate-800">${waybill}<br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span></td>
-            <td class="p-3 font-bold text-slate-700">${merchantName}</td>
+            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${escapeHtmlText(sid)}" onchange="updateSelectedWarehouseTotals()"></td>
+            <td class="p-3 font-mono font-bold text-slate-800">${escapeHtmlText(waybill)}<br><span class="text-[10px] text-slate-400">إضافة: ${escapeHtmlText(addedTime)}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${escapeHtmlText(addedByWho)}</span></td>
+            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(merchantName)}</td>
             <td class="p-3">
-                <div class="font-bold text-slate-800">${s.customer || s.customerName || s.recipientName || '-'}</div>
-                <div class="text-[11px] text-slate-500">📞 ${s.phone || s.customerPhone || '-'} | 📍 ${s.city || 'القاهرة'}</div>
-                <div class="text-[11px] text-slate-700 font-semibold">${detailedAddr}</div>
+                <div class="font-bold text-slate-800">${escapeHtmlText(s.customer || s.customerName || s.recipientName || '-')}</div>
+                <div class="text-[11px] text-slate-500">📞 ${escapeHtmlText(s.phone || s.customerPhone || '-')} | 📍 ${escapeHtmlText(s.city || 'القاهرة')}</div>
+                <div class="text-[11px] text-slate-700 font-semibold">${escapeHtmlText(detailedAddr)}</div>
             </td>
-            <td class="p-3 font-black text-emerald-600">${amountVal} ج.م</td>
-            <td class="p-3 font-bold text-slate-700">${mShipVal} ج.م</td>
-            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${notesVal}</div></td>
+            <td class="p-3 font-black text-emerald-600">${escapeHtmlText(amountVal)} ج.م</td>
+            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(mShipVal)} ج.م</td>
+            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${escapeHtmlText(notesVal)}</div></td>
             <td class="p-3">
-                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${sid}">
+                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${escapeHtmlText(sid)}">
                     <option value="">اختر مندوب...</option>
-                    ${couriersList.map(c => `<option value="${c.name || c.username}">${c.name || c.username} (${c.phone || ''})</option>`).join('')}
+                    ${couriersList.map(c => {
+                        const cName = c.name || c.username || '';
+                        return `<option value="${escapeHtmlText(cName)}">${escapeHtmlText(cName)} (${escapeHtmlText(c.phone || '')})</option>`;
+                    }).join('')}
                 </select>
             </td>
             <td class="p-3 text-center">
-                <button onclick="assignSingleCourier('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
+                <button type="button" onclick="assignSingleCourier('${escapeHtmlText(sid)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
             </td>
         </tr>
     `;
@@ -3986,27 +4355,7 @@ function renderFilteredWarehouseTable(shipmentsToRender) {
         statTotalAmount.textContent = totalAmt.toLocaleString() + ' ج.م';
     }
 }
-window.filterWarehouseShipments = filterWarehouseShipments;
-
-
-// دالة لتعبئة قائمة المناديب للتحويل الجماعي
-function populateBulkCourierDropdown() {
-    const bulkSelect = document.getElementById('bulkCourierSelect');
-    if (!bulkSelect) return;
-
-    const couriersList = getWarehouseCouriers();
-
-    bulkSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
-        couriersList.map(c => `<option value="${c.name || c.username}">${c.name || c.username} (${c.region || c.area || 'عام'} - ${c.city || 'القاهرة'}) [${c.phone || ''}]</option>`).join('');
-}
-
-// استدعاء الدالة تلقائياً عند تحديث جداول المخزن
-const originalRenderWarehouseTables = window.renderWarehouseTables;
-window.renderWarehouseTables = function() {
-    if (typeof originalRenderWarehouseTables === 'function') originalRenderWarehouseTables();
-    populateBulkCourierDropdown();
-};
-
+window.renderFilteredWarehouseTable = renderFilteredWarehouseTable;
 
 // ==========================================
 // دالة حساب المجاميع عند اختيار الشحنات في جدول التوزيع
@@ -4014,7 +4363,7 @@ window.renderWarehouseTables = function() {
 function updateSelectedWarehouseTotals() {
     try {
         const checkboxes = document.querySelectorAll('.warehouse-checkbox:checked');
-        let totalCount = checkboxes.length;
+        const totalCount = checkboxes.length;
         let totalAmount = 0;
 
         checkboxes.forEach(cb => {
@@ -4045,7 +4394,7 @@ window.courierMarkers = window.courierMarkers || {};
 const courierMarkers = window.courierMarkers;
 
 let pollingInterval = null;
-const POLLING_DELAY = typeof window.POLLING_DELAY === 'number' ? window.POLLING_DELAY : 10000; // تحديث كل 10 ثوانٍ
+const POLLING_DELAY = typeof window.POLLING_DELAY === 'number' ? window.POLLING_DELAY : 10000;
 window.POLLING_DELAY = POLLING_DELAY;
 
 let isFetchingCouriersLocations = false;
@@ -4116,9 +4465,9 @@ function updateCouriersMapMarkers(couriersLocations) {
 
         const popupContent = `
             <div class="text-xs font-bold">
-                <i class="fa-solid fa-motorcycle text-safira-600"></i> المندوب: ${courierName}<br>
-                📞 هاتف: ${phone}<br>
-                ⏱️ آخر تحديث: ${updatedText}
+                <i class="fa-solid fa-motorcycle text-safira-600"></i> المندوب: ${escapeHtmlText(courierName)}<br>
+                📞 هاتف: ${escapeHtmlText(phone)}<br>
+                ⏱️ آخر تحديث: ${escapeHtmlText(updatedText)}
             </div>
         `;
 
@@ -4132,7 +4481,6 @@ function updateCouriersMapMarkers(couriersLocations) {
         }
     });
 
-    // إزالة المناديب غير النشطين من الخريطة لتنظيف الذاكرة
     Object.keys(courierMarkers).forEach(courierId => {
         if (!activeCourierIds.has(courierId)) {
             try {
@@ -4166,7 +4514,6 @@ async function fetchCouriersLocationsSmart() {
         console.error("خطأ في جلب مواقع المناديب الحية:", error);
     } finally {
         isFetchingCouriersLocations = false;
-        // جدولة الطلب القادم فقط إذا كانت الصفحة نشطة والصفحة/الخريطة ظاهرة
         if (!document.hidden && document.getElementById('liveCouriersMap')) {
             if (pollingInterval) clearTimeout(pollingInterval);
             pollingInterval = setTimeout(fetchCouriersLocationsSmart, POLLING_DELAY);
@@ -4207,26 +4554,51 @@ window.startSmartPolling = startSmartPolling;
 window.stopSmartPolling = stopSmartPolling;
 
 
+function getSafeApiBaseUrl() {
+    if (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) {
+        return String(API_BASE_URL).replace(/\/+$/, '');
+    }
+    if (typeof window !== 'undefined' && (window.API_URL || window.API_BASE_URL)) {
+        return String(window.API_URL || window.API_BASE_URL).replace(/\/+$/, '');
+    }
+    return 'https://safira-logistic.vercel.app/api';
+}
+
+function escapeSafeText(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function notifySafira(message, type = 'info') {
+    if (typeof showNotification === 'function') {
+        showNotification(message, type);
+    } else if (type === 'error') {
+        alert(message);
+    }
+}
 
 // دالة لحساب المبلغ النهائي المطلوب تحصيله من العميل بناءً على نوع التاجر
 function calculateFinalShipmentAmount(shipment, merchantData) {
     if (!shipment) return 0;
 
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
     const baseAmount = Number(shipment.amount ?? shipment.cod ?? shipment.cost ?? shipment.total ?? 0) || 0;
 
-    // البحث عن بيانات التاجر المرتبط بالشحنة لمعرفة نوع الشحن الخاص به
     let merchant = merchantData;
-    if (!merchant && typeof appData !== 'undefined' && Array.isArray(appData.merchants)) {
+    if (!merchant && store && Array.isArray(store.merchants)) {
         const merchantName = (typeof shipment.merchant === 'object' && shipment.merchant)
             ? (shipment.merchant.name || shipment.merchant.username)
             : shipment.merchant;
 
-        merchant = appData.merchants.find(
+        merchant = store.merchants.find(
             m => m && String(m.name || m.username || '').trim() === String(merchantName || '').trim()
         );
     }
 
-    // إذا كان التاجر غير شامل الشحن (exclusive)، يتم إضافة سعر شحن التاجر للمبلغ
     if (merchant && merchant.shippingType === 'exclusive') {
         const computedRates = (typeof getRatesForLocation === 'function')
             ? getRatesForLocation(shipment.city, shipment.region || shipment.address)
@@ -4243,7 +4615,6 @@ function calculateFinalShipmentAmount(shipment, merchantData) {
         return baseAmount + shippingFee;
     }
 
-    // إذا كان التاجر شامل الشحن (inclusive)، يظل المبلغ كما هو تماماً
     return baseAmount;
 }
 window.calculateFinalShipmentAmount = calculateFinalShipmentAmount;
@@ -4253,42 +4624,52 @@ window.calculateFinalShipmentAmount = calculateFinalShipmentAmount;
 // ==========================================
 async function approveWarehouseDelivery(id) {
     try {
-        const response = await fetch(`${API_BASE_URL}/shipments-status`, {
+        const apiBase = getSafeApiBaseUrl();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments-status` : `${apiBase}/api/shipments-status`;
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ orderId: id, status: 'جاري التوصيل', warehouseReceived: true })
         });
         if (response.ok) {
-            showNotification("تم اعتماد استلام الشحنة سحابياً", "success");
+            notifySafira("تم اعتماد استلام الشحنة سحابياً", "success");
             if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification("فشل تحديث حالة الشحنة", "error");
+            notifySafira("فشل تحديث حالة الشحنة", "error");
         }
     } catch (e) {
-        showNotification("حدث خطأ في الاتصال بالباك إيند", "error");
+        notifySafira("حدث خطأ في الاتصال بالباك إيند", "error");
     }
 }
 window.approveWarehouseDelivery = approveWarehouseDelivery;
 
-
 function openEditShipmentModal(shipmentId) {
-    const shipment = appData.shipments.find(s => String(s.id || s._id) === String(shipmentId) || String(s.code) === String(shipmentId));
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const shipmentsList = Array.isArray(store?.shipments) ? store.shipments : [];
+    const shipment = shipmentsList.find(s => s && (String(s.id || s._id) === String(shipmentId) || String(s.code) === String(shipmentId)));
     if (!shipment) return;
 
     const idInput = document.getElementById('editShipmentId');
     if (idInput) idInput.value = shipment.id || shipment._id || shipmentId;
     window.currentEditingShipmentId = shipment.id || shipment._id || shipmentId;
 
-    document.getElementById('editCustomerName').value = shipment.customer || shipment.recipientName || '';
-    document.getElementById('editPhone').value = shipment.phone || shipment.customerPhone || '';
-    // السعر: الباك اند بيخزنه بأكتر من اسم، بنجربهم كلهم
-   document.getElementById('editCOD').value = shipment.cod || shipment.amount || shipment.cost || shipment.total || 0;
-    document.getElementById('editCity').value = shipment.city || 'القاهرة';
-    document.getElementById('editRegion').value = shipment.region || '';
-    // الشحن: لو عندك 50/35 متفرقين، هنعرض مجموعهم، وهنحافظ عليهم في الحفظ
-    document.getElementById('editShippingFee').value = shipment.shippingFee || shipment.mShip || 0;
-    document.getElementById('editAddress').value = shipment.address || '';
-    document.getElementById('editNotes').value = shipment.notes || shipment.note || shipment.remarks || '';
+    const nameEl = document.getElementById('editCustomerName');
+    const phoneEl = document.getElementById('editPhone');
+    const codEl = document.getElementById('editCOD');
+    const cityEl = document.getElementById('editCity');
+    const regionEl = document.getElementById('editRegion');
+    const shipEl = document.getElementById('editShippingFee');
+    const addrEl = document.getElementById('editAddress');
+    const notesEl = document.getElementById('editNotes');
+
+    if (nameEl) nameEl.value = shipment.customer || shipment.recipientName || '';
+    if (phoneEl) phoneEl.value = shipment.phone || shipment.customerPhone || '';
+    if (codEl) codEl.value = shipment.cod || shipment.amount || shipment.cost || shipment.total || 0;
+    if (cityEl) cityEl.value = shipment.city || 'القاهرة';
+    if (regionEl) regionEl.value = shipment.region || '';
+    if (shipEl) shipEl.value = shipment.shippingFee || shipment.mShip || 0;
+    if (addrEl) addrEl.value = shipment.address || '';
+    if (notesEl) notesEl.value = shipment.notes || shipment.note || shipment.remarks || '';
 
     const modal = document.getElementById('editShipmentModal');
     if (modal) {
@@ -4300,21 +4681,34 @@ window.openEditShipmentModal = openEditShipmentModal;
 
 function closeEditShipmentModal() {
     const m = document.getElementById('editShipmentModal');
-    if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+    if (m) {
+        m.classList.add('hidden');
+        m.style.display = 'none';
+    }
 }
+window.closeEditShipmentModal = closeEditShipmentModal;
 
 let isSavingShipment = false;
 
 async function handleSaveShipment(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+    }
 
     if (isSavingShipment) return;
     isSavingShipment = true;
 
     try {
+        const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+        if (store && !Array.isArray(store.shipments)) store.shipments = [];
+
         const id = document.getElementById('editShipmentId')?.value || window.currentEditingShipmentId;
-        if (!id) { alert("مش لاقي رقم الشحنة"); return; }
-        const old = appData.shipments.find(s => String(s.id || s._id) === String(id) || String(s.code) === String(id)) || {};
+        if (!id) {
+            alert("مش لاقي رقم الشحنة");
+            return;
+        }
+
+        const old = (store?.shipments || []).find(s => s && (String(s.id || s._id) === String(id) || String(s.code) === String(id))) || {};
 
         const name = document.getElementById('editCustomerName')?.value.trim() || '';
         const phone = document.getElementById('editPhone')?.value.trim() || '';
@@ -4324,6 +4718,7 @@ async function handleSaveShipment(event) {
         const city = document.getElementById('editCity')?.value.trim() || '';
         const region = document.getElementById('editRegion')?.value.trim() || '';
         const address = document.getElementById('editAddress')?.value.trim() || '';
+        const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'الإدارة';
 
         const updatedData = {
             customer: name,
@@ -4341,33 +4736,43 @@ async function handleSaveShipment(event) {
             address: address,
             shippingFee: shippingFee,
             mShip: shippingFee,
-            cShip: 0,
+            cShip: old.cShip ?? 0,
             notes: notes,
             note: notes,
             remarks: notes,
             courier: old.courier || '',
             status: old.status || '',
             merchant: old.merchant || '',
-            waybill: old.waybill || ''
+            waybill: old.waybill || '',
+            lastModifiedBy: actor,
+            lastModifiedAt: new Date().toISOString()
         };
 
-        const response = await fetch(`${API_BASE_URL}/shipments?id=` + encodeURIComponent(id), {
+        const apiBase = getSafeApiBaseUrl();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
+
+        const response = await fetch(`${endpoint}?id=` + encodeURIComponent(id), {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: id, _id: id, code: id, ...updatedData })
         });
-      const rawText = await response.text().catch(() => '');
+        const rawText = await response.text().catch(() => '');
         let result = {};
         try {
             result = rawText ? JSON.parse(rawText) : {};
         } catch (e) {
             result = { message: rawText };
         }
-       if (response.ok) {
-            // حدث اللي في الذاكرة فورا بنفس القيم
-            const s = appData.shipments.find(x => String(x.id || x._id) === String(id) || String(x.code) === String(id));
-            if (s) Object.assign(s, updatedData);
-            if (typeof saveData === 'function') saveData(appData);
+
+        if (response.ok) {
+            const s = (store?.shipments || []).find(x => x && (String(x.id || x._id) === String(id) || String(x.code) === String(id)));
+            if (s) {
+                Object.assign(s, updatedData);
+                if (typeof appendShipmentLifecycleEvent === 'function') {
+                    appendShipmentLifecycleEvent(s, 'edited', actor);
+                }
+            }
+            if (store && typeof saveData === 'function') await saveData(store);
             alert("تم تعديل بيانات الشحنة بنجاح");
             closeEditShipmentModal();
             window.currentEditingShipmentId = null;
@@ -4376,24 +4781,26 @@ async function handleSaveShipment(event) {
         } else {
             alert("حدث خطأ أثناء التعديل: " + (result.message || ""));
         }
-   } catch (err) {
+    } catch (err) {
         console.error(err);
         alert("فشل الاتصال بالسيرفر أثناء تعديل الشحنة");
     } finally {
         isSavingShipment = false;
     }
 }
+window.handleSaveShipment = handleSaveShipment;
 
 function renderPendingApproval() {
     const tbody = document.getElementById('warehouseDeliveryTable');
     if (!tbody) return;
-    let all = appData.shipments || [];
-    let pending = all.filter(s => {
-        let st = String(s.status || '').trim();
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const all = Array.isArray(store?.shipments) ? store.shipments : [];
+    const pending = all.filter(s => {
+        if (!s || s.isDeleted) return false;
+        const st = String(s.status || '').trim();
         if (s.courierAssigned || s.courier || s.deliveryAgent) return false;
         if (st === 'مع المندوب' || st === 'جاري التوصيل' || st === 'تم التسليم' || st === 'تم الاعتماد' || st === 'بانتظار التوزيع') return false;
         if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') return false;
-        // اي حاجة تانية = جديدة ولسه متعمدتش
         return true;
     });
     if (pending.length === 0) {
@@ -4401,51 +4808,73 @@ function renderPendingApproval() {
         return;
     }
     tbody.innerHTML = pending.map(s => {
-        let sid = s.id || s._id || s.waybill;
-        return `<tr class="border-b"><td class="p-2.5 font-bold">${s.waybill || sid}</td><td class="p-2.5">${s.customer || '-'} - ${s.city || s.governorate || ''}</td><td class="p-2.5 font-black text-emerald-600">${s.amount || s.cod || 0} ج.م</td><td class="p-2.5 text-center"><button onclick="approveWarehouseShipment('${sid}')" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">اعتماد الاستلام</button></td></tr>`;
+        const sid = s.id || s._id || s.waybill;
+        return `<tr class="border-b"><td class="p-2.5 font-bold">${escapeSafeText(s.waybill || sid)}</td><td class="p-2.5">${escapeSafeText(s.customer || '-')} - ${escapeSafeText(s.city || s.governorate || '')}</td><td class="p-2.5 font-black text-emerald-600">${escapeSafeText(s.amount || s.cod || 0)} ج.م</td><td class="p-2.5 text-center"><button type="button" onclick="approveWarehouseShipment('${escapeSafeText(sid)}')" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">اعتماد الاستلام</button></td></tr>`;
     }).join('');
 }
+window.renderPendingApproval = renderPendingApproval;
 
 async function approveWarehouseShipment(id) {
-    let s = (appData.shipments || []).find(x => String(x.id || x._id || x.waybill) === String(id));
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const s = (store?.shipments || []).find(x => x && String(x.id || x._id || x.waybill) === String(id));
     if (!s) return;
-    // تحديث فوري في الواجهة
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'الإدارة';
     s.status = 'بانتظار التوزيع';
+    s.warehouseReceived = true;
+    s.warehouseApproved = true;
+    s.warehouseApprovedAt = new Date().toISOString();
+    s.warehouseApprovedBy = actor;
+
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(s, 'warehouse_approved', actor);
+    }
+
     renderPendingApproval();
     if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
     if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
-    showNotification("تم اعتماد استلام الشحنة", "success");
-    // تحديث السيرفر في الخلفية بنفس طريقة assignSingleCourier
+    notifySafira("تم اعتماد استلام الشحنة", "success");
+
     try {
-        const apiBase = window.API_URL || window.API_BASE_URL || 'https://safira-logistic.vercel.app/api';
+        const apiBase = getSafeApiBaseUrl();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
         const token = localStorage.getItem('token') || localStorage.getItem('authToken') || '';
-        await fetch(`${apiBase}/shipments`, {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        await fetch(endpoint, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            headers,
             body: JSON.stringify({ id: id, _id: id, status: 'بانتظار التوزيع' })
         });
-    } catch(e){ console.error("Approve error:", e); }
+        if (store && typeof saveData === 'function') {
+            await saveData(store);
+        }
+    } catch (e) {
+        console.error("Approve error:", e);
+    }
 }
-window.renderPendingApproval = renderPendingApproval;
 window.approveWarehouseShipment = approveWarehouseShipment;
 
 async function approveReturn(id) {
     try {
-        const res = await fetch(`${API_BASE_URL}/order-status`, {
+        const apiBase = getSafeApiBaseUrl();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/order-status` : `${apiBase}/api/order-status`;
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ orderId: id, status: 'مرتجع', returnRequested: false })
         });
         if (res.ok) {
-            showNotification("تم اعتماد مرتجع الشحنة بنجاح", "success");
-            loadCloudData();
+            notifySafira("تم اعتماد مرتجع الشحنة بنجاح", "success");
+            if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification("فشل اعتماد المرتجع", "error");
+            notifySafira("فشل اعتماد المرتجع", "error");
         }
     } catch (e) {
-        showNotification("حدث خطأ في الاتصال", "error");
+        notifySafira("حدث خطأ في الاتصال", "error");
     }
 }
+window.approveReturn = approveReturn;
 
 function normalizePhoneKey(phone) {
     let digits = String(phone || '').replace(/\D+/g, '');
@@ -4456,24 +4885,26 @@ function normalizePhoneKey(phone) {
     }
     return digits;
 }
+window.normalizePhoneKey = normalizePhoneKey;
 
 function getShipmentCustomerName(s) {
-    return s.customer || s.recipientName || s.customerName || 'عميل بدون اسم';
+    return s?.customer || s?.recipientName || s?.customerName || 'عميل بدون اسم';
 }
 
 function getShipmentPhone(s) {
-    return s.phone || s.customerPhone || s.recipientPhone || '';
+    return s?.phone || s?.customerPhone || s?.recipientPhone || '';
 }
 
 function getShipmentKey(s, idx = 0) {
-    return String(s.id || s._id || `shipment-${idx}`);
+    return String(s?.id || s?._id || `shipment-${idx}`);
 }
 
 function renderCustomersList() {
     const container = document.getElementById('customersListContainer');
     if (!container) return;
 
-    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
 
     const customers = shipments.map((s, idx) => {
         const rawPhone = getShipmentPhone(s);
@@ -4482,8 +4913,8 @@ function renderCustomersList() {
             shipmentKey,
             name: getShipmentCustomerName(s),
             phone: rawPhone || 'غير مسجل',
-            city: s.city || 'غير محدد',
-            status: s.status || ''
+            city: s?.city || 'غير محدد',
+            status: s?.status || ''
         };
     });
 
@@ -4496,21 +4927,24 @@ function renderCustomersList() {
     }
 
     container.innerHTML = customers.map(c => `
-        <div onclick="selectCustomerForChat('${c.shipmentKey}')" class="p-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 transition cursor-pointer flex justify-between items-center">
+        <div onclick="selectCustomerForChat('${escapeSafeText(c.shipmentKey)}')" class="p-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 transition cursor-pointer flex justify-between items-center">
             <div>
                 <div class="font-bold text-slate-800 text-xs flex items-center gap-2">
-                    <span>${c.name}</span>
-                    <span class="px-1.5 py-0.5 text-[10px] rounded-md bg-slate-100 text-slate-600 font-mono">#${c.shipmentKey}</span>
+                    <span>${escapeSafeText(c.name)}</span>
+                    <span class="px-1.5 py-0.5 text-[10px] rounded-md bg-slate-100 text-slate-600 font-mono">#${escapeSafeText(c.shipmentKey)}</span>
                 </div>
-                <p class="text-[10px] text-slate-500 font-mono">${c.phone} | ${c.city}</p>
+                <p class="text-[10px] text-slate-500 font-mono">${escapeSafeText(c.phone)} | ${escapeSafeText(c.city)}</p>
             </div>
             <i class="fa-solid fa-chevron-left text-xs text-slate-400"></i>
         </div>
     `).join('');
 }
+window.renderCustomersList = renderCustomersList;
 
 function selectCustomerForChat(shipmentOrPhoneKey) {
-    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    if (!store) return;
+    const shipments = Array.isArray(store.shipments) ? store.shipments : [];
     const keyStr = String(shipmentOrPhoneKey || '');
     const targetPhoneKey = normalizePhoneKey(keyStr);
 
@@ -4530,7 +4964,10 @@ function selectCustomerForChat(shipmentOrPhoneKey) {
     const customerName = getShipmentCustomerName(s);
     const shipmentAmount = s.amount ?? s.cost ?? 0;
 
-    activeChatCustomerId = shipmentCode;
+    window.activeChatCustomerId = shipmentCode;
+    if (typeof activeChatCustomerId !== 'undefined') {
+        activeChatCustomerId = shipmentCode;
+    }
 
     const initialEl = document.getElementById('activeCustomerInitial');
     const nameEl = document.getElementById('activeCustomerName');
@@ -4550,8 +4987,8 @@ function selectCustomerForChat(shipmentOrPhoneKey) {
     if (!chatArea) return;
     chatArea.className = "flex-grow overflow-y-auto p-4 space-y-3 flex flex-col items-start text-xs bg-white rounded-xl border";
 
-    appData.chatMessages = appData.chatMessages || {};
-    let msgs = appData.chatMessages[shipmentCode] || [
+    store.chatMessages = store.chatMessages || {};
+    const msgs = store.chatMessages[shipmentCode] || [
         {
             sender: 'system',
             text: `مرحباً بك أ/ ${customerName}، شحنتك رقم #${shipmentCode} بمبلغ ${shipmentAmount} ج.م جاري توصيلها إليك بواسطة سفيرة للخدمات اللوجستية.`
@@ -4560,30 +4997,38 @@ function selectCustomerForChat(shipmentOrPhoneKey) {
 
     chatArea.innerHTML = msgs.map(m => `
         <div class="p-3 rounded-2xl max-w-[80%] ${m.sender === 'owner' ? 'bg-safira-600 text-white mr-auto rounded-bl-none' : 'bg-slate-100 text-slate-800 ml-auto rounded-br-none'}">
-            ${m.text}
+            ${escapeSafeText(m.text)}
         </div>
     `).join('');
     chatArea.scrollTop = chatArea.scrollHeight;
 }
+window.selectCustomerForChat = selectCustomerForChat;
 
 function sendChatMessage() {
     const input = document.getElementById('chatMessageInput');
     const txt = input ? input.value.trim() : '';
-    if (!txt || !activeChatCustomerId) return;
+    const currentId = (typeof activeChatCustomerId !== 'undefined' && activeChatCustomerId) ? activeChatCustomerId : window.activeChatCustomerId;
+    if (!txt || !currentId) return;
 
-    appData.chatMessages = appData.chatMessages || {};
-    if (!appData.chatMessages[activeChatCustomerId]) {
-        appData.chatMessages[activeChatCustomerId] = [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    if (!store) return;
+
+    store.chatMessages = store.chatMessages || {};
+    if (!store.chatMessages[currentId]) {
+        store.chatMessages[currentId] = [];
     }
-    appData.chatMessages[activeChatCustomerId].push({ sender: 'owner', text: txt });
+    store.chatMessages[currentId].push({ sender: 'owner', text: txt });
     input.value = "";
-    selectCustomerForChat(activeChatCustomerId);
+    selectCustomerForChat(currentId);
 }
+window.sendChatMessage = sendChatMessage;
 
 function sendWhatsAppMessage() {
-    if (!activeChatCustomerId) return;
-    const shipments = Array.isArray(appData?.shipments) ? appData.shipments : [];
-    const keyStr = String(activeChatCustomerId);
+    const currentId = (typeof activeChatCustomerId !== 'undefined' && activeChatCustomerId) ? activeChatCustomerId : window.activeChatCustomerId;
+    if (!currentId) return;
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    const keyStr = String(currentId);
     const s = shipments.find((x, idx) => getShipmentKey(x, idx) === keyStr);
     if (!s) return;
 
@@ -4598,14 +5043,16 @@ function sendWhatsAppMessage() {
     const url = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
 }
+window.sendWhatsAppMessage = sendWhatsAppMessage;
+
 // دالة شاملة لتعديل وحفظ بيانات الشحنة
-function saveEditedShipment(shipmentId) {
-    // 1. جلب البيانات المدخلة من الـ Modal
+async function saveEditedShipment(shipmentId) {
     const customerInput = document.getElementById('editCustomerName') || document.getElementById('editCustomer');
     const phoneInput = document.getElementById('editCustomerPhone') || document.getElementById('editPhone');
     const cityInput = document.getElementById('editCity');
     const regionInput = document.getElementById('editRegion') || document.getElementById('editAddress');
     const amountInput = document.getElementById('editAmount') || document.getElementById('editCost');
+    const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'الإدارة';
 
     const updatedData = {
         customer: customerInput ? customerInput.value : '',
@@ -4615,49 +5062,45 @@ function saveEditedShipment(shipmentId) {
         region: regionInput ? regionInput.value : '',
         address: regionInput ? regionInput.value : '',
         amount: amountInput ? amountInput.value : 0,
-        cost: amountInput ? amountInput.value : 0
+        cost: amountInput ? amountInput.value : 0,
+        lastModifiedBy: actor,
+        lastModifiedAt: new Date().toISOString()
     };
 
-    // 2. تحديث الشحنة محلياً في appData.shipments
-    if (typeof appData !== 'undefined' && appData.shipments) {
-        let shipment = appData.shipments.find(s => String(s.id || s._id) === String(shipmentId));
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    if (store && Array.isArray(store.shipments)) {
+        const shipment = store.shipments.find(s => s && String(s.id || s._id) === String(shipmentId));
         if (shipment) {
-            shipment.customer = updatedData.customer;
-            shipment.phone = updatedData.phone;
-            shipment.customerPhone = updatedData.customerPhone;
-            shipment.city = updatedData.city;
-            shipment.region = updatedData.region;
-            shipment.address = updatedData.address;
-            shipment.amount = updatedData.amount;
-            shipment.cost = updatedData.cost;
+            Object.assign(shipment, updatedData);
+            if (typeof appendShipmentLifecycleEvent === 'function') {
+                appendShipmentLifecycleEvent(shipment, 'edited', actor);
+            }
+        }
+        if (typeof saveData === 'function') {
+            try { await saveData(store); } catch (e) {}
         }
     }
 
-    // 3. إرسال التحديث للسيرفر (اختياري حسب الـ API لديك)
-    if (typeof API_BASE !== 'undefined') {
-        fetch(`${API_BASE}/shipments/${shipmentId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updatedData)
-        }).catch(err => console.log("Cloud sync note:", err));
-    }
+    const apiBase = getSafeApiBaseUrl();
+    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments/${encodeURIComponent(shipmentId)}` : `${apiBase}/api/shipments/${encodeURIComponent(shipmentId)}`;
+    fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedData)
+    }).catch(err => console.log("Cloud sync note:", err));
 
-    // 4. إغلاق الـ Modal الخاص بالتعديل
     const modal = document.getElementById('editShipmentModal') || document.querySelector('.edit-modal');
     if (modal) {
         modal.classList.add('hidden');
         modal.style.display = 'none';
     }
 
-    // 5. إعادة رسم الجداول فوراً لتظهر التعديلات وتسمع في الحال
     if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
     if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
     if (typeof filterWarehouseShipments === 'function') filterWarehouseShipments();
 
     alert('تم تعديل بيانات الشحنة بنجاح');
 }
-
-// ربط الدالة بالنافذة العامة لضمان عملها مع أي زر حفظ
 window.saveEditedShipment = saveEditedShipment;
 
 // ==========================================
@@ -4665,97 +5108,132 @@ window.saveEditedShipment = saveEditedShipment;
 // ==========================================
 async function loadMerchantsTable() {
     try {
-        const response = await fetch(`${API_BASE_URL}/merchants`);
+        const apiBase = getSafeApiBaseUrl();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
+        const response = await fetch(endpoint, { cache: 'no-store' });
         if (!response.ok) return;
         const merchants = await response.json();
+        const list = Array.isArray(merchants) ? merchants : (Array.isArray(merchants?.data) ? merchants.data : []);
 
-        appData.merchants = merchants;
-        if (appData.users) appData.users.merchants = merchants;
+        const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+        if (store) {
+            store.merchants = list;
+            if (store.users && typeof store.users === 'object') store.users.merchants = list;
+        }
 
         const tbody = document.querySelector('#merchantsTableBody') || document.querySelector('#merchants-table');
         if (!tbody) return;
 
-        tbody.innerHTML = merchants.map((m, index) => `
+        tbody.innerHTML = list.map((m, index) => `
             <tr>
                 <td class="p-3">${index + 1}</td>
-                <td class="p-3 font-bold">${m.name || m.merchantName || m.storeName || 'غير محدد'}</td>
-                <td class="p-3">${m.phone || ''}</td>
-                <td class="p-3">${m.address || m.username || ''}</td>
+                <td class="p-3 font-bold">${escapeSafeText(m.name || m.merchantName || m.storeName || 'غير محدد')}</td>
+                <td class="p-3">${escapeSafeText(m.phone || '')}</td>
+                <td class="p-3">${escapeSafeText(m.address || m.username || '')}</td>
                 <td class="p-3 text-center">
-                    <button class="text-rose-600 hover:text-rose-800 font-bold" onclick="deleteMerchant('${m._id || m.id}')"><i class="fa-solid fa-trash"></i></button>
+                    <button type="button" class="text-rose-600 hover:text-rose-800 font-bold" onclick="deleteMerchant('${escapeSafeText(m._id || m.id)}')"><i class="fa-solid fa-trash"></i></button>
                 </td>
             </tr>
         `).join('') || `<tr><td colspan="5" class="text-center py-4 text-slate-400">لا توجد تجار مسجلين</td></tr>`;
-        
+
         console.log("تم تحديث وعرض جدول التجار بنجاح 🚀");
     } catch (err) {
         console.error("Error loading merchants table:", err);
     }
 }
+window.loadMerchantsTable = loadMerchantsTable;
+
+function getReturnsStore() {
+    if (typeof window !== 'undefined' && window.appData) return window.appData;
+    if (typeof appData !== 'undefined' && appData) return appData;
+    return { shipments: [], merchants: [], returnLogs: [] };
+}
+
+function escapeReturnHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function escapeJsSingleArg(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+}
+
+function notifyReturnAction(msg, type = 'info') {
+    if (typeof showNotification === 'function') {
+        showNotification(msg, type);
+    }
+}
 
 function renderMerchantsSection() {
-    const reqTbody = document.getElementById('merchant-requests-tbody');
-    const payoutTbody = document.getElementById('payout-requests-tbody');
+    const store = getReturnsStore();
     const gridContainer = document.getElementById('merchantsGridContainer');
     if (!gridContainer) return;
 
-    // 1. التجار المسجلين الأساسيين
-    let registeredMerchants = appData.merchants || [];
-
-    // 2. استخراج التجار الخارجيين من الشحنات لضمان ظهورهم
-    let shipments = appData.shipments || [];
-    let externalMerchantsMap = {};
+    const registeredMerchants = Array.isArray(store.merchants) ? store.merchants : [];
+    const shipments = Array.isArray(store.shipments) ? store.shipments : [];
+    const externalMerchantsMap = {};
 
     shipments.forEach(s => {
-        if (s.customMerchant || (s.merchant && !registeredMerchants.some(m => m.name === s.merchant))) {
-            let mName = s.customMerchant || s.merchant;
-            if (mName && !externalMerchantsMap[mName]) {
+        if (!s || s.isDeleted) return;
+        const rawMerchant = typeof s.merchant === 'object' && s.merchant
+            ? (s.merchant.name || s.merchant.username)
+            : s.merchant;
+        const mName = s.customMerchant || rawMerchant;
+
+        if (mName && !registeredMerchants.some(m => m && m.name === mName)) {
+            if (!externalMerchantsMap[mName]) {
                 externalMerchantsMap[mName] = {
                     name: mName,
                     isUnregistered: true,
                     totalShipments: 0
                 };
             }
-            if (mName && externalMerchantsMap[mName]) {
-                externalMerchantsMap[mName].totalShipments++;
-            }
+            externalMerchantsMap[mName].totalShipments++;
         }
     });
 
-    let externalMerchants = Object.values(externalMerchantsMap);
-    let allMerchants = [
-        ...registeredMerchants.map(m => ({ ...m, isUnregistered: false })),
+    const externalMerchants = Object.values(externalMerchantsMap);
+    const allMerchants = [
+        ...registeredMerchants.filter(Boolean).map(m => ({ ...m, isUnregistered: false })),
         ...externalMerchants
     ];
 
-    // جلب قيمة البحث (لو موجودة)
     const searchInput = document.querySelector('input[placeholder*="ابحث باسم التاجر"]');
     const searchQuery = searchInput ? searchInput.value.toLowerCase().trim() : '';
-    
-    let filteredMerchants = allMerchants;
-    if (searchQuery) {
-        filteredMerchants = allMerchants.filter(m => m.name && m.name.toLowerCase().includes(searchQuery));
-    }
 
-    // عرض جميع الكروت فوراً في الشبكة
-    gridContainer.innerHTML = filteredMerchants.length ? filteredMerchants.map(m => `
-        <div onclick="openMerchantCardDetails('${m.name.replace(/'/g, "\\'")}', ${m.isUnregistered})" class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-2 cursor-pointer hover:shadow-md transition">
+    const filteredMerchants = searchQuery
+        ? allMerchants.filter(m => m.name && String(m.name).toLowerCase().includes(searchQuery))
+        : allMerchants;
+
+    gridContainer.innerHTML = filteredMerchants.length ? filteredMerchants.map(m => {
+        const safeNameJs = escapeJsSingleArg(m.name);
+        const safeNameHtml = escapeReturnHtml(m.name);
+        return `
+        <div onclick="openMerchantCardDetails('${safeNameJs}', ${Boolean(m.isUnregistered)})" class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-2 cursor-pointer hover:shadow-md transition">
             <div class="flex justify-between items-center">
                 <span class="font-bold text-slate-800 text-sm flex items-center gap-1.5">
-                    <i class="fa-solid fa-store ${m.isUnregistered ? 'text-amber-500' : 'text-safira-600'}"></i> ${m.name}
+                    <i class="fa-solid fa-store ${m.isUnregistered ? 'text-amber-500' : 'text-safira-600'}"></i> ${safeNameHtml}
                 </span>
                 <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${m.isUnregistered ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">
                     ${m.isUnregistered ? 'تاجر خارجي / غير مسجل' : 'نشط سحابياً'}
                 </span>
             </div>
             <div class="text-xs text-slate-500 flex justify-between items-center">
-                <span>${m.isUnregistered ? `إجمالي الشحنات: ${m.totalShipments}` : `وزر: ${m.username || 'غير محدد'}`}</span>
+                <span>${m.isUnregistered ? `إجمالي الشحنات: ${m.totalShipments}` : `وزر: ${escapeReturnHtml(m.username || 'غير محدد')}`}</span>
                 ${m.isUnregistered ? `<span class="text-safira-600 font-bold text-[11px] underline">عرض الشحنات</span>` : ''}
             </div>
         </div>
-    `).join('') : '<p class="text-xs text-slate-400 col-span-full text-center py-4">لا توجد نتائج مطابقة للبحث</p>';
+    `;
+    }).join('') : '<p class="text-xs text-slate-400 col-span-full text-center py-4">لا توجد نتائج مطابقة للبحث</p>';
 
-    // ربط خانة البحث لتحديث الكروت فوراً عند الكتابة
     if (searchInput && !searchInput.dataset.listenerAdded) {
         searchInput.dataset.listenerAdded = "true";
         searchInput.addEventListener('input', () => {
@@ -4763,40 +5241,45 @@ function renderMerchantsSection() {
         });
     }
 }
+window.renderMerchantsSection = renderMerchantsSection;
 
-
-window.openMerchantCardDetails = function(merchantName, isUnregistered) {
+window.openMerchantCardDetails = function (merchantName, isUnregistered) {
+    const store = getReturnsStore();
     if (isUnregistered) {
-        // فلترة شحنات هذا التاجر الخارجي
-        const externalShipments = (appData.shipments || []).filter(s => 
-            (s.customMerchant && s.customMerchant === merchantName) || 
-            (s.merchant && s.merchant === merchantName)
-        );
+        const externalShipments = (Array.isArray(store.shipments) ? store.shipments : []).filter(s => {
+            if (!s || s.isDeleted) return false;
+            const mVal = typeof s.merchant === 'object' && s.merchant ? (s.merchant.name || s.merchant.username) : s.merchant;
+            return (s.customMerchant && s.customMerchant === merchantName) || (mVal && mVal === merchantName);
+        });
 
         let totalAmount = 0;
         let totalShip = 0;
         externalShipments.forEach(s => {
-            totalAmount += Number(s.amount || s.total || 0);
-            totalShip += Number(s.ship || s.mShip || 0);
+            totalAmount += Number(s.amount || s.total || 0) || 0;
+            totalShip += Number(s.ship || s.mShip || 0) || 0;
         });
 
-        // جلب الهاتف المخزن مسبقاً لو موجود في الذاكرة المؤقتة أو الشحنات
-        let savedPhone = localStorage.getItem(`ext_merchant_phone_${merchantName}`) || externalShipments.find(s => s.phone || s.merchantPhone)?.phone || '';
+        const savedPhone = localStorage.getItem(`ext_merchant_phone_${merchantName}`)
+            || externalShipments.find(s => s.phone || s.merchantPhone)?.phone
+            || '';
 
-        let modalId = 'externalMerchantModal';
-        let existingModal = document.getElementById(modalId);
+        const modalId = 'externalMerchantModal';
+        const existingModal = document.getElementById(modalId);
         if (existingModal) existingModal.remove();
+
+        const safeMerchantJs = escapeJsSingleArg(merchantName);
+        const safeMerchantHtml = escapeReturnHtml(merchantName);
 
         const modalHTML = `
             <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
                 <div class="bg-white rounded-3xl shadow-2xl max-w-3xl w-full p-6 space-y-4 border max-h-[90vh] overflow-y-auto text-xs">
-                    
+
                     <!-- الهيدر -->
                     <div class="flex justify-between items-center border-b pb-3">
                         <div class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                            <i class="fa-solid fa-store text-amber-500"></i> تفاصيل التاجر الخارجي: <span class="text-safira-600">${merchantName}</span>
+                            <i class="fa-solid fa-store text-amber-500"></i> تفاصيل التاجر الخارجي: <span class="text-safira-600">${safeMerchantHtml}</span>
                         </div>
-                        <button onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg">
+                        <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg">
                             <i class="fa-solid fa-xmark"></i>
                         </button>
                     </div>
@@ -4821,10 +5304,10 @@ window.openMerchantCardDetails = function(merchantName, isUnregistered) {
                     <div class="bg-slate-50 p-3 rounded-2xl border flex items-center gap-3">
                         <div class="flex-grow">
                             <label class="block font-bold text-slate-700 mb-1">رقم هاتف التاجر الخارجي</label>
-                            <input type="text" id="extMerchantPhoneInput" value="${savedPhone}" placeholder="اكتب رقم الهاتف هنا..." class="w-full border rounded-xl px-3 py-2 outline-none bg-white">
+                            <input type="text" id="extMerchantPhoneInput" value="${escapeReturnHtml(savedPhone)}" placeholder="اكتب رقم الهاتف هنا..." class="w-full border rounded-xl px-3 py-2 outline-none bg-white">
                         </div>
                         <div class="pt-5">
-                            <button onclick="saveExternalMerchantPhone('${merchantName.replace(/'/g, "\\'")}')" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2 rounded-xl transition">
+                            <button type="button" onclick="saveExternalMerchantPhone('${safeMerchantJs}')" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2 rounded-xl transition">
                                 <i class="fa-solid fa-save ml-1"></i> حفظ الرقم
                             </button>
                         </div>
@@ -4844,14 +5327,17 @@ window.openMerchantCardDetails = function(merchantName, isUnregistered) {
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y">
-                                    ${externalShipments.length ? externalShipments.map(s => `
-              <tr onclick="openShipmentDetailsModal('${s.waybill || s.id || s._id}')" class="hover:bg-slate-50 transition cursor-pointer">
-                                            <td class="p-2 font-bold">${s.waybill || s.id || '-'}</td>
-                                            <td class="p-2 text-slate-500">${s.date || s.createdAt || 'وقت سابق'}</td>
-                                            <td class="p-2">${s.customer || s.clientName || '-'} (${s.city || '-'})</td>
-                                            <td class="p-2 text-emerald-600 font-bold">${s.amount || s.total || 0} ج.م</td>
+                                    ${externalShipments.length ? externalShipments.map(s => {
+                                        const sRef = escapeJsSingleArg(s.waybill || s.id || s._id || '');
+                                        return `
+                                        <tr onclick="if(typeof openShipmentDetailsModal==='function')openShipmentDetailsModal('${sRef}')" class="hover:bg-slate-50 transition cursor-pointer">
+                                            <td class="p-2 font-bold">${escapeReturnHtml(s.waybill || s.id || '-')}</td>
+                                            <td class="p-2 text-slate-500">${escapeReturnHtml(s.date || s.createdAt || 'وقت سابق')}</td>
+                                            <td class="p-2">${escapeReturnHtml(s.customer || s.clientName || '-')} (${escapeReturnHtml(s.city || '-')})</td>
+                                            <td class="p-2 text-emerald-600 font-bold">${escapeReturnHtml(s.amount || s.total || 0)} ج.م</td>
                                         </tr>
-                                    `).join('') : `<tr><td colspan="4" class="text-center py-4 text-slate-400">لا توجد شحنات مسجلة</td></tr>`}
+                                    `;
+                                    }).join('') : `<tr><td colspan="4" class="text-center py-4 text-slate-400">لا توجد شحنات مسجلة</td></tr>`}
                                 </tbody>
                             </table>
                         </div>
@@ -4859,19 +5345,18 @@ window.openMerchantCardDetails = function(merchantName, isUnregistered) {
 
                     <!-- أزرار الإجراءات (تسجيل التاجر رسمياً أو الإغلاق) -->
                     <div class="flex justify-between items-center pt-3 border-t">
-                        <button onclick="convertExternalMerchantToRegistered('${merchantName.replace(/'/g, "\\'")}')" class="bg-safira-600 hover:bg-safira-700 text-white font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-md">
+                        <button type="button" onclick="convertExternalMerchantToRegistered('${safeMerchantJs}')" class="bg-safira-600 hover:bg-safira-700 text-white font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-md">
                             <i class="fa-solid fa-user-plus"></i> تسجيل هذا التاجر في المنظومة رسمياً
                         </button>
-                        <button onclick="document.getElementById('${modalId}').remove()" class="bg-slate-200 text-slate-700 font-bold px-4 py-2.5 rounded-xl transition">إغلاق</button>
+                        <button type="button" onclick="document.getElementById('${modalId}').remove()" class="bg-slate-200 text-slate-700 font-bold px-4 py-2.5 rounded-xl transition">إغلاق</button>
                     </div>
 
                 </div>
             </div>
         `;
         document.body.insertAdjacentHTML('beforeend', modalHTML);
-
     } else {
-        const merchantObj = (appData.merchants || []).find(m => m.name === merchantName);
+        const merchantObj = (Array.isArray(store.merchants) ? store.merchants : []).find(m => m && m.name === merchantName);
         if (merchantObj && typeof openMerchantProfile === 'function') {
             openMerchantProfile(merchantObj.id);
         }
@@ -4879,24 +5364,26 @@ window.openMerchantCardDetails = function(merchantName, isUnregistered) {
 };
 
 // دالة حفظ رقم هاتف التاجر الخارجي
-window.saveExternalMerchantPhone = function(merchantName) {
+window.saveExternalMerchantPhone = function (merchantName) {
     const phoneInput = document.getElementById('extMerchantPhoneInput');
     if (!phoneInput) return;
     const phoneVal = phoneInput.value.trim();
-    localStorage.setItem(`ext_merchant_phone_${merchantName}`, phoneVal);
-    showNotification(`تم حفظ رقم هاتف التاجر (${merchantName}) بنجاح`, "success");
+    try {
+        localStorage.setItem(`ext_merchant_phone_${merchantName}`, phoneVal);
+    } catch (e) {}
+    notifyReturnAction(`تم حفظ رقم هاتف التاجر (${merchantName}) بنجاح`, "success");
 };
 
 // دالة تحويل التاجر الخارجي إلى تاجر مسجل رسمي في المنظومة
-window.convertExternalMerchantToRegistered = function(merchantName) {
+window.convertExternalMerchantToRegistered = function (merchantName) {
+    const store = getReturnsStore();
     const phoneInput = document.getElementById('extMerchantPhoneInput');
     const phoneVal = phoneInput ? phoneInput.value.trim() : '';
 
-    if (!appData.merchants) appData.merchants = [];
-    
-    // التأكد إنه مش مسجل قبل كده
-    if (appData.merchants.some(m => m.name === merchantName)) {
-        showNotification("هذا التاجر مسجل بالفعل في المنظومة!", "error");
+    if (!Array.isArray(store.merchants)) store.merchants = [];
+
+    if (store.merchants.some(m => m && m.name === merchantName)) {
+        notifyReturnAction("هذا التاجر مسجل بالفعل في المنظومة!", "error");
         return;
     }
 
@@ -4904,250 +5391,426 @@ window.convertExternalMerchantToRegistered = function(merchantName) {
         id: Date.now(),
         name: merchantName,
         phone: phoneVal || 'غير محدد',
-        username: merchantName.replace(/\s+/g, '').toLowerCase()
+        username: String(merchantName || '').replace(/\s+/g, '').toLowerCase()
     };
 
-    appData.merchants.unshift(newMerchant);
-    showNotification(`تم تحويل وتسجيل التاجر (${merchantName}) بنجاح!`, "success");
+    store.merchants.unshift(newMerchant);
+    saveDataSafe();
+    notifyReturnAction(`تم تحويل وتسجيل التاجر (${merchantName}) بنجاح!`, "success");
 
-    // إغلاق المودال وتحديث الواجهة
     const modal = document.getElementById('externalMerchantModal');
     if (modal) modal.remove();
-    
+
     if (typeof renderMerchantsSection === 'function') {
         renderMerchantsSection();
     }
 };
 
-
 // ===== نظام مرتجعات المخزن - كامل وجاهز =====
 if (typeof window.appData === 'undefined') window.appData = { shipments: [], merchants: [], returnLogs: [] };
-if (!appData.shipments) appData.shipments = [];
-if (!appData.returnLogs) appData.returnLogs = [];
-if (!appData.merchants) appData.merchants = [];
+if (!Array.isArray(window.appData.shipments)) window.appData.shipments = [];
+if (!Array.isArray(window.appData.returnLogs)) window.appData.returnLogs = [];
+if (!Array.isArray(window.appData.merchants)) window.appData.merchants = [];
 
-var RETURN_STATUSES = window.RETURN_STATUSES || ['رفض الاستلام','مرتجع','تهرب عند الوصول','تعذر الوصول'];
+var RETURN_STATUSES = window.RETURN_STATUSES || ['رفض الاستلام', 'مرتجع', 'تهرب عند الوصول', 'تعذر الوصول'];
 window.RETURN_STATUSES = RETURN_STATUSES;
 var _currentReturnMerchant = null;
 var _selectedReturnIds = new Set();
 
-
-function getCurrentRole(){
-  if (typeof currentUser !== 'undefined' && currentUser && currentUser.role) return currentUser.role;
-  return localStorage.getItem('role') || 'owner';
+function getCurrentRole() {
+    if (typeof currentUser !== 'undefined' && currentUser && currentUser.role) return currentUser.role;
+    return localStorage.getItem('role') || 'owner';
 }
-function saveDataSafe(){
-  if (typeof saveData === 'function') return saveData();
-  if (typeof save === 'function') return save();
-  if (typeof persist === 'function') return persist();
-  try{ localStorage.setItem('appData', JSON.stringify(appData)); }catch(e){}
-}
+window.getCurrentRole = getCurrentRole;
 
-function isReturnStatus(s){
-  if(RETURN_STATUSES.includes((s.status||'').trim())) return true;
-  if((s.status||'').includes('مؤجل') || (s.status||'').includes('اجل')){
-    var d = new Date(s.postponedAt || s.postponedDate || s.updatedAt || s.date || s.createdAt);
-    if((Date.now() - d.getTime())/(1000*60*60*24) >= 7) return true;
-  }
-  return false;
+function resolveReturnActorName() {
+    if (typeof getCurrentUserName === 'function') return getCurrentUserName();
+    if (typeof currentUser !== 'undefined' && currentUser && (currentUser.name || currentUser.username)) {
+        return currentUser.name || currentUser.username;
+    }
+    return 'الإدارة';
 }
 
-
-
-function daysInWarehouse(s){
-  var d = new Date(s.warehouseReceivedAt || s.warehouseApprovedAt || s.updatedAt || s.date || s.createdAt);
-  return Math.max(0, Math.floor((Date.now()-d.getTime())/(1000*60*60*24)));
+function saveDataSafe() {
+    const store = getReturnsStore();
+    if (typeof saveData === 'function') return saveData(store);
+    if (typeof save === 'function') return save(store);
+    if (typeof persist === 'function') return persist(store);
+    try { localStorage.setItem('appData', JSON.stringify(store)); } catch (e) {}
 }
-function renderWarehouseReturns(){
-  var mf = document.getElementById('wrMerchantFilter');
-  var cf = document.getElementById('wrCourierFilter');
-  if(mf && mf.options.length<=1){ [...new Set((appData.shipments||[]).map(function(s){return s.merchant;}).filter(Boolean))].forEach(function(m){ mf.innerHTML += '<option>'+m+'</option>'; }); }
-  if(cf && cf.options.length<=1){ [...new Set((appData.shipments||[]).map(function(s){return s.courier||s.courierName;}).filter(Boolean))].forEach(function(c){ cf.innerHTML += '<option>'+c+'</option>'; }); }
-  var list = getWarehouseReturns();
-  var el = document.getElementById('warehouseReturnsBody');
-  if(!el) return;
-  var tot = document.getElementById('wrTotal'); if(tot) tot.textContent = list.length;
-  var codEl = document.getElementById('wrCod'); if(codEl) codEl.textContent = list.reduce(function(a,s){ return a+Number(s.cod||s.amount||0); },0);
-el.innerHTML = list.map(function(s){
-  var days = daysInWarehouse(s);
-  var red = days>=3 ? 'text-red-600 font-bold bg-red-50 px-2 py-1 rounded' : 'text-slate-600';
-  return '<tr class="border-b border-slate-100 hover:bg-slate-50">'
-    + '<td class="p-3 font-bold">'+(s.code||s.id)+'</td>'
-    + '<td class="p-3"><button class="text-blue-600 underline font-bold" onclick="openMerchantReturnsCard(\''+s.merchant+'\')">'+(s.merchant||'-')+'</button></td>'
-    + '<td class="p-3">'+(s.customer||s.customerName)+' / '+(s.phone||s.customerPhone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td>'
-    + '<td class="p-3">'+(s.courier||s.courierName||'-')+'</td>'
-    + '<td class="p-3">'+s.status+' - '+(s.notes||s.note||'-')+'</td>'
-    + '<td class="p-3 font-bold">'+(s.cod||s.amount||0)+'</td>'
-    + '<td class="p-3"><span class="'+red+'">'+days+' يوم '+(days>=3?'⚠️':'')+'</span></td>'
-    + '<td class="p-3">محاولة '+(s.attempt||1)+'</td>'
-    + '<td class="p-3">'+(s.assignedToMerchant?'تم الاسناد ✅':'في المخزن')+'</td>'
-    + '<td class="p-3 flex gap-1"><button onclick="openMerchantReturnsCard(\''+s.merchant+'\')" class="bg-blue-600 text-white px-2 py-1 rounded-lg text-xs">كارت التاجر</button>'
-    + (canRenew(s) ? '<button onclick="renewShipment(\''+(s.code||s.id)+'\')" class="bg-green-600 text-white px-2 py-1 rounded-lg text-xs">اعادة تجديد</button>' : '<span class="text-[10px]">تجديد اونر فقط</span>')
-    + '</td></tr>';
-}).join('') || '<tr><td colspan="10" class="p-4 text-center text-slate-400">مفيش مرتجعات في المخزن</td></tr>';
+window.saveDataSafe = saveDataSafe;
+
+function isReturnStatus(s) {
+    if (!s) return false;
+    const st = String(s.status || '').trim();
+    if (RETURN_STATUSES.includes(st)) return true;
+    if (st.includes('مؤجل') || st.includes('اجل')) {
+        const d = new Date(s.postponedAt || s.postponedDate || s.updatedAt || s.date || s.createdAt);
+        if (!Number.isNaN(d.getTime()) && ((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)) >= 7) return true;
+    }
+    return false;
+}
+window.isReturnStatus = isReturnStatus;
+
+function daysInWarehouse(s) {
+    if (!s) return 0;
+    const d = new Date(s.warehouseReceivedAt || s.warehouseApprovedAt || s.updatedAt || s.date || s.createdAt);
+    if (Number.isNaN(d.getTime())) return 0;
+    return Math.max(0, Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)));
+}
+window.daysInWarehouse = daysInWarehouse;
+
+function renderWarehouseReturns() {
+    const store = getReturnsStore();
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+
+    const mf = document.getElementById('wrMerchantFilter');
+    const cf = document.getElementById('wrCourierFilter');
+    if (mf && mf.options.length <= 1) {
+        [...new Set(shipmentsList.map(s => s && s.merchant).filter(Boolean))].forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m;
+            opt.textContent = m;
+            mf.appendChild(opt);
+        });
+    }
+    if (cf && cf.options.length <= 1) {
+        [...new Set(shipmentsList.map(s => s && (s.courier || s.courierName)).filter(Boolean))].forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c;
+            opt.textContent = c;
+            cf.appendChild(opt);
+        });
     }
 
-function openMerchantReturnsCard(merchant){
-  _currentReturnMerchant = merchant;
-  _selectedReturnIds = new Set();
-  var list = (appData.shipments||[]).filter(function(s){ return s.merchant===merchant && isReturnStatus(s) && s.warehouseApproved && !s.assignedToMerchant; });
-  document.getElementById('mrmTitle').textContent = 'كارت التاجر - '+merchant+' ('+list.length+' مرتجع)';
-  document.getElementById('mrmBody').innerHTML = list.map(function(s){
-    return '<tr><td><input type="checkbox" onchange="toggleReturnSelect(\''+(s.code||s.id)+'\',this.checked)"></td>'
-    + '<td>'+(s.code||s.id)+'</td><td>'+(s.customer||s.customerName)+'</td><td>'+s.status+'</td>'
-    + '<td>'+(s.cod||s.amount||0)+'</td><td>'+(s.shippingFee||s.mShip||0)+'</td>'
-    + '<td>'+daysInWarehouse(s)+' يوم</td><td>محاولة '+(s.attempt||1)+'</td></tr>';
-  }).join('');
-  var logs = (appData.returnLogs||[]).filter(function(l){ return l.merchant===merchant; }).slice(-5).reverse();
-  document.getElementById('mrmLog').innerHTML = logs.map(function(l){ return 'تم الاسناد بواسطة '+l.by+' - بتاريخ '+l.at+' - '+l.count+' شحنات - خصم '+l.total+' ج'; }).join('<br>') || 'مفيش اسناد سابق';
-  updateReturnSummary();
-  document.getElementById('merchantReturnsModal').classList.remove('hidden');
-}
-function closeMerchantReturnsModal(){ document.getElementById('merchantReturnsModal').classList.add('hidden'); }
-function toggleReturnSelect(id,checked){ if(checked) _selectedReturnIds.add(id); else _selectedReturnIds.delete(id); updateReturnSummary(); }
-function selectAllMerchantReturns(v){
-  document.querySelectorAll('#mrmBody input[type=checkbox]').forEach(function(cb){ cb.checked=v; toggleReturnSelect(cb.closest('tr').children[1].textContent.trim(),v); });
-}
-function updateReturnSummary(){
-  var list = (appData.shipments||[]).filter(function(s){ return _selectedReturnIds.has(s.code||s.id); });
-  var cod = list.reduce(function(a,s){ return a+Number(s.cod||s.amount||0); },0);
-  var ship = list.reduce(function(a,s){ return a+Number(s.shippingFee||s.mShip||0); },0);
-  document.getElementById('mrmSummary').textContent = 'انت حددت '+list.length+' شحنات - هيتخصم '+cod+' COD + '+ship+' شحن = '+(cod+ship)+' من محفظة '+_currentReturnMerchant+' - متأكد؟';
-}
-function assignSelectedReturns(){
-  if(_selectedReturnIds.size===0) return alert('حدد شحنة الاول');
-  if(!confirm(document.getElementById('mrmSummary').textContent)) return;
-  var by = getCurrentUserName();
-  var total=0, count=0;
-  (appData.shipments||[]).forEach(function(s){
-    const sid = String(s.code || s.id || s._id || s.waybill || '').trim();
-      if(_selectedReturnIds.has(sid)){
-      if(s.assignedToMerchant) return;
-      var deduct = Number(s.cod||s.amount||0) + Number(s.shippingFee||s.mShip||0);
-      total+=deduct; count++;
-      s.assignedToMerchant = true;
-      s.assignedAt = new Date().toISOString().slice(0,10);
-      s.assignedBy = by;
-      s.returnId = s.returnId || ('RET-'+(s.code||s.id)+'-'+(s.attempt||1));
-      var m = (appData.merchants||[]).find(function(x){ return x.name===s.merchant; });
-      if(m) m.wallet = Number(m.wallet||0) - deduct;
+    const list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : [];
+    const el = document.getElementById('warehouseReturnsBody');
+    if (!el) return;
+
+    const tot = document.getElementById('wrTotal');
+    if (tot) tot.textContent = list.length;
+
+    const codEl = document.getElementById('wrCod');
+    if (codEl) {
+        codEl.textContent = list.reduce((a, s) => a + (Number(s.cod || s.amount || 0) || 0), 0);
     }
-  });
-  appData.returnLogs = appData.returnLogs||[];
-  appData.returnLogs.push({merchant:_currentReturnMerchant, by:by, at:new Date().toLocaleString('ar-EG'), count:count, total:total});
-  saveDataSafe(); renderWarehouseReturns(); closeMerchantReturnsModal();
-  alert('تم اسناد '+count+' شحنة - اتخصم '+total+' من '+_currentReturnMerchant);
-}
-function canRenew(s){
-  var role = getCurrentRole();
-  if((s.attempt||1) >= 2 && role!=='owner') return false;
-  return true;
-}
-function renewShipment(id){
-const targetId = String(id || '').trim();
-  var s = (appData.shipments||[]).find(function(x){
-    return String(x.code || x.id || x._id || x.waybill || '').trim() === targetId;
-  });
-  if(!s) return;
-  if(!canRenew(s)) return alert('التجديد بعد المحاولة التانية بصلاحية الاونر بس');
-  if(!confirm('تجديد '+s.code+' - هتطلع تاني محاولة '+((s.attempt||1)+1)+' ؟')) return;
-  s.attempt = (s.attempt||1)+1;
-  s.status = 'جديد';
-  s.warehouseApproved = false;
-  s.assignedToMerchant = false;
-  s.renewedAt = new Date().toISOString();
-  s.renewedBy = getCurrentUserName();
-  s.notes = (s.notes||'') + ' | تم التجديد محاولة '+s.attempt;
-  saveDataSafe();
-  if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
-  if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
-  if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
-  alert('تم التجديد - '+s.code+' بقت محاولة '+s.attempt+' وحالتها جديد');
-}
-function openWarehouseShipmentsModal(){
- var list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : [];
-  var wsBody = document.getElementById('wsBody');
-  var wsModal = document.getElementById('warehouseShipmentsModal');
-  if (wsBody) {
-    wsBody.innerHTML = '<table class="w-full text-sm"><thead><tr><th>كود</th><th>تاجر</th><th>عميل / رقم / منطقة / محافظة</th><th>مندوب</th><th>سبب</th><th>مبلغ</th><th>اكشن</th></tr></thead><tbody>'+list.map(function(s){ var sid = s.code || s.id || ''; return '<tr class="border-b"><td>'+sid+'</td><td>'+(s.merchant||'-')+'</td><td>'+(s.customer||s.customerName||'-')+' / '+(s.phone||s.customerPhone||'-')+' / '+(s.area||'')+' / '+(s.city||'')+'</td><td>'+(s.courier||s.courierName||'-')+'</td><td>'+(s.status||'-')+' - '+(s.notes||s.note||'')+'</td><td>'+(s.cod||s.amount||0)+'</td><td><button onclick="renewShipment(\''+sid+'\')" class="bg-green-600 text-white px-2 rounded">اعادة تجديد</button></td></tr>'; }).join('')+'</tbody></table>';
-  }
-  if (wsModal) wsModal.classList.remove('hidden');
-}
-function closeWarehouseShipmentsModal(){ document.getElementById('warehouseShipmentsModal').classList.add('hidden'); }
 
+    el.innerHTML = list.map(s => {
+        const sid = String(s.code || s.id || '');
+        const days = daysInWarehouse(s);
+        const red = days >= 3 ? 'text-red-600 font-bold bg-red-50 px-2 py-1 rounded' : 'text-slate-600';
+        const mName = s.merchant || '-';
+        return '<tr class="border-b border-slate-100 hover:bg-slate-50">'
+            + '<td class="p-3 font-bold">' + escapeReturnHtml(sid) + '</td>'
+            + '<td class="p-3"><button type="button" class="text-blue-600 underline font-bold" onclick="openMerchantReturnsCard(\'' + escapeJsSingleArg(mName) + '\')">' + escapeReturnHtml(mName) + '</button></td>'
+            + '<td class="p-3">' + escapeReturnHtml(s.customer || s.customerName || '-') + ' / ' + escapeReturnHtml(s.phone || s.customerPhone || '-') + ' / ' + escapeReturnHtml(s.area || '') + ' / ' + escapeReturnHtml(s.city || '') + '</td>'
+            + '<td class="p-3">' + escapeReturnHtml(s.courier || s.courierName || '-') + '</td>'
+            + '<td class="p-3">' + escapeReturnHtml(s.status || '-') + ' - ' + escapeReturnHtml(s.notes || s.note || '-') + '</td>'
+            + '<td class="p-3 font-bold">' + escapeReturnHtml(s.cod || s.amount || 0) + '</td>'
+            + '<td class="p-3"><span class="' + red + '">' + days + ' يوم ' + (days >= 3 ? '⚠️' : '') + '</span></td>'
+            + '<td class="p-3">محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td>'
+            + '<td class="p-3">' + (s.assignedToMerchant ? 'تم الاسناد ✅' : 'في المخزن') + '</td>'
+            + '<td class="p-3 flex gap-1"><button type="button" onclick="openMerchantReturnsCard(\'' + escapeJsSingleArg(mName) + '\')" class="bg-blue-600 text-white px-2 py-1 rounded-lg text-xs">كارت التاجر</button>'
+            + (canRenew(s) ? '<button type="button" onclick="renewShipment(\'' + escapeJsSingleArg(sid) + '\')" class="bg-green-600 text-white px-2 py-1 rounded-lg text-xs">اعادة تجديد</button>' : '<span class="text-[10px]">تجديد اونر فقط</span>')
+            + '</td></tr>';
+    }).join('') || '<tr><td colspan="10" class="p-4 text-center text-slate-400">مفيش مرتجعات في المخزن</td></tr>';
+}
+window.renderWarehouseReturns = renderWarehouseReturns;
 
+function openMerchantReturnsCard(merchant) {
+    const store = getReturnsStore();
+    _currentReturnMerchant = merchant;
+    _selectedReturnIds = new Set();
 
+    const list = (Array.isArray(store.shipments) ? store.shipments : []).filter(s =>
+        s && !s.isDeleted && s.merchant === merchant && isReturnStatus(s) && s.warehouseApproved && !s.assignedToMerchant
+    );
 
+    const titleEl = document.getElementById('mrmTitle');
+    if (titleEl) titleEl.textContent = 'كارت التاجر - ' + merchant + ' (' + list.length + ' مرتجع)';
+
+    const bodyEl = document.getElementById('mrmBody');
+    if (bodyEl) {
+        bodyEl.innerHTML = list.map(s => {
+            const sid = String(s.code || s.id || '');
+            return '<tr><td><input type="checkbox" onchange="toggleReturnSelect(\'' + escapeJsSingleArg(sid) + '\',this.checked)"></td>'
+                + '<td>' + escapeReturnHtml(sid) + '</td><td>' + escapeReturnHtml(s.customer || s.customerName || '-') + '</td><td>' + escapeReturnHtml(s.status || '-') + '</td>'
+                + '<td>' + escapeReturnHtml(s.cod || s.amount || 0) + '</td><td>' + escapeReturnHtml(s.shippingFee || s.mShip || 0) + '</td>'
+                + '<td>' + daysInWarehouse(s) + ' يوم</td><td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td></tr>';
+        }).join('');
+    }
+
+    const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : []).filter(l => l && l.merchant === merchant).slice(-5).reverse();
+    const logEl = document.getElementById('mrmLog');
+    if (logEl) {
+        logEl.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by) + ' - بتاريخ ' + escapeReturnHtml(l.at) + ' - ' + escapeReturnHtml(l.count) + ' شحنات - خصم ' + escapeReturnHtml(l.total) + ' ج').join('<br>') || 'مفيش اسناد سابق';
+    }
+
+    updateReturnSummary();
+    const modalEl = document.getElementById('merchantReturnsModal');
+    if (modalEl) modalEl.classList.remove('hidden');
+}
+window.openMerchantReturnsCard = openMerchantReturnsCard;
+
+function closeMerchantReturnsModal() {
+    const modalEl = document.getElementById('merchantReturnsModal');
+    if (modalEl) modalEl.classList.add('hidden');
+}
+window.closeMerchantReturnsModal = closeMerchantReturnsModal;
+
+function toggleReturnSelect(id, checked) {
+    const key = String(id ?? '');
+    if (checked) _selectedReturnIds.add(key);
+    else _selectedReturnIds.delete(key);
+    updateReturnSummary();
+}
+window.toggleReturnSelect = toggleReturnSelect;
+
+function selectAllMerchantReturns(v) {
+    document.querySelectorAll('#mrmBody input[type=checkbox]').forEach(cb => {
+        cb.checked = Boolean(v);
+        const idText = cb.closest('tr')?.children?.[1]?.textContent?.trim() || '';
+        toggleReturnSelect(idText, v);
+    });
+}
+window.selectAllMerchantReturns = selectAllMerchantReturns;
+
+function updateReturnSummary() {
+    const store = getReturnsStore();
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+    const list = shipmentsList.filter(s => s && _selectedReturnIds.has(String(s.code || s.id || '')));
+    const cod = list.reduce((a, s) => a + (Number(s.cod || s.amount || 0) || 0), 0);
+    const ship = list.reduce((a, s) => a + (Number(s.shippingFee || s.mShip || 0) || 0), 0);
+
+    const summaryEl = document.getElementById('mrmSummary');
+    if (summaryEl) {
+        summaryEl.textContent = 'انت حددت ' + list.length + ' شحنات - هيتخصم ' + cod + ' COD + ' + ship + ' شحن = ' + (cod + ship) + ' من محفظة ' + (_currentReturnMerchant || '') + ' - متأكد؟';
+    }
+}
+window.updateReturnSummary = updateReturnSummary;
+
+function assignSelectedReturns() {
+    if (typeof hasPermission === 'function' && !hasPermission('settle')) {
+        alert('ليس لديك صلاحية تسليم المرتجعات والتسوية المالية');
+        return;
+    }
+
+    if (_selectedReturnIds.size === 0) {
+        alert('حدد شحنة الاول');
+        return;
+    }
+
+    const summaryText = document.getElementById('mrmSummary')?.textContent || 'تأكيد تسليم المرتجعات وخصم المستحقات؟';
+    if (!confirm(summaryText)) return;
+
+    const store = getReturnsStore();
+    if (!Array.isArray(store.shipments)) store.shipments = [];
+    if (!Array.isArray(store.merchants)) store.merchants = [];
+    if (!Array.isArray(store.returnLogs)) store.returnLogs = [];
+
+    const by = resolveReturnActorName();
+    let total = 0;
+    let count = 0;
+
+    store.shipments.forEach(s => {
+        if (!s) return;
+        const sid = String(s.code || s.id || s._id || s.waybill || '').trim();
+        if (_selectedReturnIds.has(sid)) {
+            if (s.assignedToMerchant) return;
+            const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.cod ?? s.amount, 0) : (Number(s.cod || s.amount || 0) || 0);
+            const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.shippingFee ?? s.mShip, 0) : (Number(s.shippingFee || s.mShip || 0) || 0);
+            const deduct = codVal + shipVal;
+            total += deduct;
+            count++;
+
+            s.assignedToMerchant = true;
+            s.assignedAt = new Date().toISOString().slice(0, 10);
+            s.assignedBy = by;
+            s.returnId = s.returnId || ('RET-' + (s.code || s.id) + '-' + (s.attempt || 1));
+
+            if (typeof appendShipmentLifecycleEvent === 'function') {
+                appendShipmentLifecycleEvent(s, 'return_assigned_to_merchant', by, { deduction: deduct });
+            }
+
+            const m = store.merchants.find(x => x && x.name === s.merchant);
+            if (m) {
+                const currentWallet = typeof parseNumericAmount === 'function' ? parseNumericAmount(m.wallet, 0) : (Number(m.wallet) || 0);
+                m.wallet = currentWallet - deduct;
+            }
+        }
+    });
+
+    store.returnLogs.push({
+        merchant: _currentReturnMerchant,
+        by,
+        at: new Date().toLocaleString('ar-EG'),
+        count,
+        total
+    });
+
+    saveDataSafe();
+    renderWarehouseReturns();
+    closeMerchantReturnsModal();
+    alert('تم اسناد ' + count + ' شحنة - اتخصم ' + total + ' من ' + _currentReturnMerchant);
+}
+window.assignSelectedReturns = assignSelectedReturns;
+
+function canRenew(s) {
+    const role = getCurrentRole();
+    if ((s?.attempt || 1) >= 2 && role !== 'owner') return false;
+    return true;
+}
+window.canRenew = canRenew;
+
+function renewShipment(id) {
+    const store = getReturnsStore();
+    const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+    const targetId = String(id || '').trim();
+    const s = shipmentsList.find(x =>
+        x && String(x.code || x.id || x._id || x.waybill || '').trim() === targetId
+    );
+    if (!s) return;
+    if (!canRenew(s)) {
+        alert('التجديد بعد المحاولة التانية بصلاحية الاونر بس');
+        return;
+    }
+    if (!confirm('تجديد ' + (s.code || s.id) + ' - هتطلع تاني محاولة ' + ((s.attempt || 1) + 1) + ' ؟')) return;
+
+    const actor = resolveReturnActorName();
+    s.attempt = (s.attempt || 1) + 1;
+    s.status = 'جديد';
+    s.warehouseApproved = false;
+    s.assignedToMerchant = false;
+    s.renewedAt = new Date().toISOString();
+    s.renewedBy = actor;
+    s.notes = (s.notes || '') + ' | تم التجديد محاولة ' + s.attempt;
+
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(s, 'renewed_attempt', actor, { attempt: s.attempt });
+    }
+
+    saveDataSafe();
+    if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
+    if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
+    if (typeof renderWarehouseTables === 'function') renderWarehouseTables();
+    alert('تم التجديد - ' + (s.code || s.id) + ' بقت محاولة ' + s.attempt + ' وحالتها جديد');
+}
+window.renewShipment = renewShipment;
+
+function openWarehouseShipmentsModal() {
+    const list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : [];
+    const wsBody = document.getElementById('wsBody');
+    const wsModal = document.getElementById('warehouseShipmentsModal');
+    if (wsBody) {
+        wsBody.innerHTML = '<table class="w-full text-sm"><thead><tr><th>كود</th><th>تاجر</th><th>عميل / رقم / منطقة / محافظة</th><th>مندوب</th><th>سبب</th><th>مبلغ</th><th>اكشن</th></tr></thead><tbody>'
+            + list.map(s => {
+                const sid = String(s.code || s.id || '');
+                return '<tr class="border-b"><td>' + escapeReturnHtml(sid) + '</td><td>' + escapeReturnHtml(s.merchant || '-') + '</td><td>' + escapeReturnHtml(s.customer || s.customerName || '-') + ' / ' + escapeReturnHtml(s.phone || s.customerPhone || '-') + ' / ' + escapeReturnHtml(s.area || '') + ' / ' + escapeReturnHtml(s.city || '') + '</td><td>' + escapeReturnHtml(s.courier || s.courierName || '-') + '</td><td>' + escapeReturnHtml(s.status || '-') + ' - ' + escapeReturnHtml(s.notes || s.note || '') + '</td><td>' + escapeReturnHtml(s.cod || s.amount || 0) + '</td><td><button type="button" onclick="renewShipment(\'' + escapeJsSingleArg(sid) + '\')" class="bg-green-600 text-white px-2 rounded">اعادة تجديد</button></td></tr>';
+            }).join('')
+            + '</tbody></table>';
+    }
+    if (wsModal) wsModal.classList.remove('hidden');
+}
+window.openWarehouseShipmentsModal = openWarehouseShipmentsModal;
+
+function closeWarehouseShipmentsModal() {
+    const wsModal = document.getElementById('warehouseShipmentsModal');
+    if (wsModal) wsModal.classList.add('hidden');
+}
+window.closeWarehouseShipmentsModal = closeWarehouseShipmentsModal;
 
 function getWarehouseReturnRuleStatuses() {
-  const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
-  const rules = Array.isArray(store?.statusRules) ? store.statusRules : [];
-  const matchedStatuses = new Set();
+    const store = getReturnsStore();
+    const rules = Array.isArray(store?.statusRules) ? store.statusRules : [];
+    const matchedStatuses = new Set();
 
-  rules.forEach(function (rule) {
-    if (!rule || typeof rule !== 'object') return;
-    if (rule.enabled === false) return;
+    rules.forEach(rule => {
+        if (!rule || typeof rule !== 'object') return;
+        if (rule.enabled === false) return;
 
-    const actionVal = String(rule.warehouseAction || '').trim();
-    const isReturnToWarehouse =
-      actionVal === 'return_to_warehouse' ||
-      actionVal.includes('إدخال مرتجع للمخزن');
+        const actionVal = String(rule.warehouseAction || '').trim();
+        const isReturnToWarehouse =
+            actionVal === 'return_to_warehouse' ||
+            actionVal.includes('إدخال مرتجع للمخزن');
 
-    if (isReturnToWarehouse) {
-      const statusName = String(rule.statusName || rule.status || rule.name || '').trim();
-      if (statusName) matchedStatuses.add(statusName);
-    }
-  });
+        if (isReturnToWarehouse) {
+            const statusName = String(rule.statusName || rule.status || rule.name || '').trim();
+            if (statusName) matchedStatuses.add(statusName);
+        }
+    });
 
-  return matchedStatuses;
+    return matchedStatuses;
+}
+window.getWarehouseReturnRuleStatuses = getWarehouseReturnRuleStatuses;
+
+function getWarehouseStore() {
+    if (typeof window !== 'undefined' && window.appData) return window.appData;
+    if (typeof appData !== 'undefined' && appData) return appData;
+    return { shipments: [], merchants: [], returnLogs: [] };
+}
+
+function escapeWarehouseHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function getWarehouseReturns() {
-  const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
-  const allowedStatuses = typeof getWarehouseReturnRuleStatuses === 'function'
-    ? getWarehouseReturnRuleStatuses()
-    : new Set();
+    const store = getWarehouseStore();
+    const allowedStatuses = typeof getWarehouseReturnRuleStatuses === 'function'
+        ? getWarehouseReturnRuleStatuses()
+        : new Set();
 
-  var list = (store?.shipments || []).filter(function (s) {
-    if (!s || s.isDeleted) return false;
+    let list = (Array.isArray(store?.shipments) ? store.shipments : []).filter(function (s) {
+        if (!s || s.isDeleted) return false;
 
-    var currentStatus = String(s.status || '').trim();
-    var matchesRuleStatus = allowedStatuses.has(currentStatus);
+        const currentStatus = String(s.status || '').trim();
+        const matchesRuleStatus = allowedStatuses.has(currentStatus);
 
-    var hasReturnFlag = Boolean(
-      s.warehouseApproved ||
-      s.returnAssignedToWarehouse ||
-      s.warehouseReturnStatus === 'pending' ||
-      s.warehouseReturnStatus === 'pending_admin_approval' ||
-      s.warehouseReturnStatus === 'approved' ||
-      s.warehouseReceived === true
-    );
+        const hasReturnFlag = Boolean(
+            s.warehouseApproved ||
+            s.returnAssignedToWarehouse ||
+            s.warehouseReturnStatus === 'pending' ||
+            s.warehouseReturnStatus === 'pending_admin_approval' ||
+            s.warehouseReturnStatus === 'approved' ||
+            s.warehouseReceived === true
+        );
 
-    return matchesRuleStatus && hasReturnFlag && !s.assignedToMerchant;
-  });
-
-  var q = ((document.getElementById('wrSearch')?.value || '')).toLowerCase();
-  var mf = document.getElementById('wrMerchantFilter')?.value || '';
-  var cf = document.getElementById('wrCourierFilter')?.value || '';
-  var rf = document.getElementById('wrReasonFilter')?.value || '';
-
-  if (mf) list = list.filter(function (s) { return s.merchant === mf; });
-  if (cf) list = list.filter(function (s) { return (s.courier || s.courierName || '') === cf; });
-  if (rf) list = list.filter(function (s) { return (s.status || '').includes(rf.replace('مؤجل 7 ايام', 'مؤجل')); });
-  if (q) {
-    list = list.filter(function (s) {
-      return (((s.code || s.id || '') + ' ' + (s.customer || s.customerName || '') + ' ' + (s.phone || s.customerPhone || '') + ' ' + (s.merchant || '')).toLowerCase().includes(q));
+        return matchesRuleStatus && hasReturnFlag && !s.assignedToMerchant;
     });
-  }
-  return list;
-}
 
+    const q = ((document.getElementById('wrSearch')?.value || '')).toLowerCase().trim();
+    const mf = document.getElementById('wrMerchantFilter')?.value || '';
+    const cf = document.getElementById('wrCourierFilter')?.value || '';
+    const rf = document.getElementById('wrReasonFilter')?.value || '';
+
+    if (mf) list = list.filter(function (s) { return s.merchant === mf; });
+    if (cf) list = list.filter(function (s) { return (s.courier || s.courierName || '') === cf; });
+    if (rf) list = list.filter(function (s) { return String(s.status || '').includes(rf.replace('مؤجل 7 ايام', 'مؤجل')); });
+    if (q) {
+        list = list.filter(function (s) {
+            return (((s.code || s.id || '') + ' ' + (s.customer || s.customerName || '') + ' ' + (s.phone || s.customerPhone || '') + ' ' + (s.merchant || '')).toLowerCase().includes(q));
+        });
+    }
+    return list;
+}
+window.getWarehouseReturns = getWarehouseReturns;
 
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
 function approveWarehouseReturn(codeOrId) {
-    const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
+    if (typeof hasPermission === 'function' && !hasPermission('warehouse_approve')) {
+        if (typeof showNotification === 'function') {
+            showNotification('ليس لديك صلاحية اعتماد مرتجعات المخزن', 'error');
+        }
+        return;
+    }
+
+    const store = getWarehouseStore();
     if (!store || !Array.isArray(store.shipments)) return;
 
     const targetKey = String(codeOrId ?? '').trim();
@@ -5159,14 +5822,18 @@ function approveWarehouseReturn(codeOrId) {
     if (!s) return;
 
     const nowIso = new Date().toISOString();
+    const actor = typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
 
-s.warehouseApproved = true;
-s.warehouseReturnStatus = 'approved';
-s.warehouseApprovedAt = nowIso;
-s.warehouseReceivedAt = nowIso;
-s.warehouseApprovedBy =
-  typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
-s.status = 'في المخزن';
+    s.warehouseApproved = true;
+    s.warehouseReturnStatus = 'approved';
+    s.warehouseApprovedAt = nowIso;
+    s.warehouseReceivedAt = nowIso;
+    s.warehouseApprovedBy = actor;
+    s.status = 'في المخزن';
+
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(s, 'warehouse_return_approved', actor, { status: 'في المخزن' });
+    }
 
     if (typeof saveDataSafe === 'function') {
         saveDataSafe();
@@ -5181,7 +5848,6 @@ s.status = 'في المخزن';
         renderWarehouseReturnsTable();
     }
 }
-
 window.approveWarehouseReturn = approveWarehouseReturn;
 
 if (!window.__safiraWarehouseReturnsDomReady) {
@@ -5192,7 +5858,6 @@ if (!window.__safiraWarehouseReturnsDomReady) {
         }
     });
 }
-
 
 // ==========================================
 // نظام سجل المحذوفات الناعمة (الأرشيف الشامل)
@@ -5260,7 +5925,9 @@ function recordSoftDelete(category, item, reason = 'لم يتم ذكر السب�
     };
 
     list.unshift(archivedItem);
-    localStorage.setItem(key, JSON.stringify(list));
+    try {
+        localStorage.setItem(key, JSON.stringify(list));
+    } catch (e) {}
 
     if (currentDeleteCategory === category) {
         renderSoftDeleteData();
@@ -5270,7 +5937,6 @@ function recordSoftDelete(category, item, reason = 'لم يتم ذكر السب�
 function switchDeleteTab(category) {
     currentDeleteCategory = category;
 
-    // تحديث شكل الأزرار النشطة
     ['shipments', 'merchants', 'couriers', 'finance'].forEach(cat => {
         const btn = document.getElementById(`delTab-${cat}`);
         if (btn) {
@@ -5305,14 +5971,17 @@ function renderSoftDeleteData() {
 
     let deletedItems = getAllSoftDeletedForCategory(currentDeleteCategory);
 
-    // تطبيق فلتر البحث المرن
     const searchInput = document.getElementById('softDeleteSearchInput');
     const searchQuery = searchInput ? searchInput.value.toLowerCase().trim() : '';
 
     if (searchQuery) {
-        deletedItems = deletedItems.filter(item =>
-            JSON.stringify(item).toLowerCase().includes(searchQuery)
-        );
+        deletedItems = deletedItems.filter(item => {
+            try {
+                return JSON.stringify(item).toLowerCase().includes(searchQuery);
+            } catch (e) {
+                return false;
+            }
+        });
     }
 
     if (deletedItems.length === 0) {
@@ -5320,13 +5989,23 @@ function renderSoftDeleteData() {
         return;
     }
 
-    const catLabel = getCategoryArabicLabel(currentDeleteCategory);
+    const catLabel = escapeWarehouseHtml(getCategoryArabicLabel(currentDeleteCategory));
+    const safeCatJs = escapeWarehouseHtml(currentDeleteCategory);
 
     container.innerHTML = deletedItems.map((item, index) => {
-        const safeId = String(item._id || item.id || item.code || index);
-        const displayTitle = item.name || item.title || item.clientName || item.customer || item.desc || '---';
-        const displayValue = item.amount ?? item.totalAmount ?? item.cost ?? item.type ?? '---';
+        if (!item || typeof item !== 'object') return '';
+        const safeId = escapeWarehouseHtml(String(item._id || item.id || item.code || index));
+        const displayTitle = escapeWarehouseHtml(item.name || item.title || item.clientName || item.customer || item.desc || '---');
+        const rawVal = item.amount ?? item.totalAmount ?? item.cost ?? item.type ?? '---';
+        const displayValue = escapeWarehouseHtml(rawVal);
         const displayAmountSuffix = (typeof item.amount !== 'undefined' || typeof item.totalAmount !== 'undefined') ? ' ج.م' : '';
+        const itemCode = escapeWarehouseHtml(item.code || item.id || item._id || '---');
+        const createdText = escapeWarehouseHtml(item.createdAt || item.date || 'غير محدد');
+        const createdActor = escapeWarehouseHtml(item.createdBy || item.addedBy || 'النظام');
+        const lastStatusText = escapeWarehouseHtml(item.status || item.lastStatus || 'مسجل طبيعي');
+        const deletedAtText = escapeWarehouseHtml(item.deletedAt || '---');
+        const deletedByText = escapeWarehouseHtml(item.deletedBy || '---');
+        const deleteReasonText = escapeWarehouseHtml(item.deleteReason || 'لم يتم ذكر السبب');
 
         return `
         <div class="bg-white rounded-2xl p-4 border border-rose-200 shadow-sm space-y-3 relative overflow-hidden">
@@ -5335,7 +6014,7 @@ function renderSoftDeleteData() {
                 <span class="bg-rose-50 text-rose-700 px-2.5 py-1 rounded-lg text-[10px] font-black">
                     <i class="fa-solid fa-ban ml-1"></i> محذوف (${catLabel})
                 </span>
-                <span class="text-xs font-mono font-bold text-slate-600">الكود: ${item.code || item.id || item._id || '---'}</span>
+                <span class="text-xs font-mono font-bold text-slate-600">الكود: ${itemCode}</span>
             </div>
 
             <!-- تفاصيل البيانات الأساسية -->
@@ -5349,8 +6028,8 @@ function renderSoftDeleteData() {
                 <div class="font-bold text-slate-700 mb-1 flex items-center gap-1">
                     <i class="fa-solid fa-history text-safira-600"></i> دورة حياة العنصر داخل الشركة:
                 </div>
-                <div class="text-slate-600">➕ <strong>تاريخ الإضافة:</strong> ${item.createdAt || item.date || 'غير محدد'} | <strong>بواسطة:</strong> ${item.createdBy || item.addedBy || 'النظام'}</div>
-                <div class="text-slate-600">🔄 <strong>آخر حالة / مسار:</strong> ${item.status || item.lastStatus || 'مسجل طبيعي'}</div>
+                <div class="text-slate-600">➕ <strong>تاريخ الإضافة:</strong> ${createdText} | <strong>بواسطة:</strong> ${createdActor}</div>
+                <div class="text-slate-600">🔄 <strong>آخر حالة / مسار:</strong> ${lastStatusText}</div>
             </div>
 
             <!-- تفاصيل الحذف (متى، ومَنْ، والسبب) -->
@@ -5358,16 +6037,16 @@ function renderSoftDeleteData() {
                 <div class="font-bold text-rose-800 mb-1 flex items-center gap-1">
                     <i class="fa-solid fa-triangle-exclamation text-rose-600"></i> تفاصيل عملية الحذف:
                 </div>
-                <div class="text-rose-900">🗑️ <strong>تاريخ الحذف:</strong> ${item.deletedAt || '---'} | <strong>المسؤول:</strong> ${item.deletedBy || '---'}</div>
-                <div class="text-rose-900">💬 <strong>سبب الحذف:</strong> <span class="italic font-bold">${item.deleteReason || 'لم يتم ذكر السبب'}</span></div>
+                <div class="text-rose-900">🗑️ <strong>تاريخ الحذف:</strong> ${deletedAtText} | <strong>المسؤول:</strong> ${deletedByText}</div>
+                <div class="text-rose-900">💬 <strong>سبب الحذف:</strong> <span class="italic font-bold">${deleteReasonText}</span></div>
             </div>
 
             <!-- أزرار الاسترجاع والحذف النهائي -->
             <div class="flex justify-end items-center gap-2 pt-2 border-t border-slate-100">
-                <button type="button" onclick="restoreDeletedItem('${currentDeleteCategory}', '${safeId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
+                <button type="button" onclick="restoreDeletedItem('${safeCatJs}', '${safeId}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
                     <i class="fa-solid fa-rotate-left"></i> استعادة العنصر
                 </button>
-                <button type="button" onclick="permanentDeleteItem('${currentDeleteCategory}', '${safeId}')" class="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
+                <button type="button" onclick="permanentDeleteItem('${safeCatJs}', '${safeId}')" class="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm">
                     <i class="fa-solid fa-trash-can"></i> حذف نهائي
                 </button>
             </div>
@@ -5385,14 +6064,14 @@ async function permanentDeleteItem(category, itemId) {
     } catch (e) {}
 
     const itemIndex = deletedList.findIndex(
-        x => String(x._id || x.id || x.code) === String(itemId)
+        x => x && String(x._id || x.id || x.code) === String(itemId)
     );
     if (itemIndex === -1) return;
 
     const item = deletedList[itemIndex];
+    const store = getWarehouseStore();
 
-    // حماية الحذف النهائي بكلمة مرور الأونر إن وجدت
-    const expectedPass = (window.appData && appData.ownerPassword) || localStorage.getItem('safira_owner_password');
+    const expectedPass = (store && store.ownerPassword) || localStorage.getItem('safira_owner_password');
     if (expectedPass) {
         const entered = prompt(`تحذير: سيتم حذف السجل (${itemId}) نهائياً من قاعدة البيانات MongoDB ولا يمكن استعادته.\nأدخل كلمة مرور الأونر للتأكيد:`);
         if (entered === null) return;
@@ -5408,8 +6087,9 @@ async function permanentDeleteItem(category, itemId) {
 
     const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
         ? API_BASE_URL
-        : 'https://safira-logistic.vercel.app/api';
-    const apiBase = rawBase.replace(/\/+$/, '');
+        : ((typeof window !== 'undefined' && (window.API_URL || window.API_BASE_URL)) || 'https://safira-logistic.vercel.app/api');
+    const apiBase = String(rawBase).replace(/\/+$/, '');
+    const financeEndpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
     const targetId = item._id || item.id;
 
     try {
@@ -5420,7 +6100,7 @@ async function permanentDeleteItem(category, itemId) {
                 String(item.id || '').startsWith('EXP');
             const colType = isExpense ? 'expenses' : 'revenues';
 
-            const res = await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=${encodeURIComponent(colType)}`, {
+            const res = await fetch(`${financeEndpoint}?id=${encodeURIComponent(targetId)}&type=${encodeURIComponent(colType)}`, {
                 method: 'DELETE'
             });
             const data = await res.json().catch(() => ({}));
@@ -5430,10 +6110,12 @@ async function permanentDeleteItem(category, itemId) {
         }
 
         deletedList.splice(itemIndex, 1);
-        localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+        try {
+            localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+        } catch (e) {}
 
-        if (typeof saveData === 'function' && window.appData) {
-            saveData(appData);
+        if (typeof saveData === 'function' && store) {
+            saveData(store);
         }
         renderSoftDeleteData();
 
@@ -5447,7 +6129,6 @@ async function permanentDeleteItem(category, itemId) {
         }
     }
 }
-
 window.permanentDeleteItem = permanentDeleteItem;
 
 // دالة استعادة العنصر المحذوف وإعادته للنظام الأساسي
@@ -5462,7 +6143,7 @@ function restoreDeletedItem(category, itemId) {
     } catch (e) {}
 
     const itemIndex = deletedList.findIndex(
-        x => String(x._id || x.id || x.code) === String(itemId)
+        x => x && String(x._id || x.id || x.code) === String(itemId)
     );
 
     if (itemIndex > -1) {
@@ -5472,24 +6153,25 @@ function restoreDeletedItem(category, itemId) {
         delete restoredItem.deleteReason;
         delete restoredItem._archiveCategory;
 
-        localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+        try {
+            localStorage.setItem(primaryKey, JSON.stringify(deletedList));
+        } catch (e) {}
 
-        if (typeof appData === 'undefined' || !appData) {
-            window.appData = {};
-        }
+        const store = getWarehouseStore();
+        window.appData = store;
 
         if (category === 'shipments') {
-            if (!Array.isArray(appData.shipments)) appData.shipments = [];
+            if (!Array.isArray(store.shipments)) store.shipments = [];
             restoredItem.isDeleted = false;
-            appData.shipments.unshift(restoredItem);
+            store.shipments.unshift(restoredItem);
             if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
         } else if (category === 'merchants') {
-            if (!Array.isArray(appData.merchants)) appData.merchants = [];
-            appData.merchants.unshift(restoredItem);
+            if (!Array.isArray(store.merchants)) store.merchants = [];
+            store.merchants.unshift(restoredItem);
             if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
         } else if (category === 'couriers') {
-            if (!Array.isArray(appData.couriers)) appData.couriers = [];
-            appData.couriers.unshift(restoredItem);
+            if (!Array.isArray(store.couriers)) store.couriers = [];
+            store.couriers.unshift(restoredItem);
             if (typeof renderCouriersSection === 'function') renderCouriersSection();
         } else if (category === 'finance') {
             const isExpense =
@@ -5498,8 +6180,8 @@ function restoreDeletedItem(category, itemId) {
                 String(restoredItem.id || '').startsWith('EXP');
 
             const targetArray = isExpense
-                ? (Array.isArray(appData.expenses) ? appData.expenses : (appData.expenses = []))
-                : (Array.isArray(appData.incomes) ? appData.incomes : (appData.incomes = []));
+                ? (Array.isArray(store.expenses) ? store.expenses : (store.expenses = []))
+                : (Array.isArray(store.incomes) ? store.incomes : (store.incomes = []));
 
             const existsAlready = targetArray.some(
                 x => String((x && (x._id || x.id)) || '') === String((restoredItem && (restoredItem._id || restoredItem.id)) || '')
@@ -5511,7 +6193,7 @@ function restoreDeletedItem(category, itemId) {
             if (typeof renderFinancePage === 'function') renderFinancePage();
         }
 
-        if (typeof saveData === 'function') saveData(appData);
+        if (typeof saveData === 'function') saveData(store);
         renderSoftDeleteData();
         if (typeof showNotification === 'function') {
             showNotification("تم استعادة العنصر بنجاح إلى النظام 🚀", "success");
@@ -5531,84 +6213,123 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(renderSoftDeleteData, 500);
 });
 
+function resolveMerchantApiBase() {
+    if (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) {
+        return String(API_BASE_URL).replace(/\/+$/, '');
+    }
+    if (typeof API_BASE !== 'undefined' && API_BASE) {
+        return String(API_BASE).replace(/\/+$/, '');
+    }
+    if (typeof window !== 'undefined' && (window.API_URL || window.API_BASE_URL)) {
+        return String(window.API_URL || window.API_BASE_URL).replace(/\/+$/, '');
+    }
+    return 'https://safira-logistic.vercel.app/api';
+}
+
+function escapeMerchantText(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function escapeMerchantJsArg(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+}
+
+function notifyMerchantAction(msg, type = 'info') {
+    if (typeof showNotification === 'function') {
+        showNotification(msg, type);
+    }
+}
+
 async function approveMerchantRequest(id, merchantName, merchantPhone) {
     try {
-        // 1. جلب اختيار نوع الشحن من الواجهة (لو موجود في صفحة الاعتماد)
         const shippingTypeSelect = document.getElementById(`shippingType-${id}`) || document.getElementById('merchantShippingType');
         const shippingType = shippingTypeSelect ? shippingTypeSelect.value : 'inclusive';
+        const apiBase = resolveMerchantApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchant-requests` : `${apiBase}/api/merchant-requests`;
 
-        const res = await fetch(`${API_BASE_URL}/merchant-requests`, {
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-                requestId: id, 
+            body: JSON.stringify({
+                requestId: id,
                 action: 'approve',
-                shippingType: shippingType // إرسال نوع الشحن المختار مع طلب الاعتماد
+                shippingType: shippingType
             })
         });
 
         if (res.ok) {
-            showNotification("تم قبول التاجر بنجاح ☁️", "success");
-            
+            notifyMerchantAction("تم قبول التاجر بنجاح ☁️", "success");
+
             if (merchantPhone) {
-                const formattedPhone = merchantPhone.startsWith('0') ? '2' + merchantPhone : '20' + merchantPhone.replace(/^0+/, '');
+                const cleanPhone = String(merchantPhone).replace(/\D+/g, '');
+                const formattedPhone = cleanPhone.startsWith('20')
+                    ? cleanPhone
+                    : (cleanPhone.startsWith('0') ? '2' + cleanPhone : '20' + cleanPhone.replace(/^0+/, ''));
                 const welcomeMsg = `مرحباً بك يا ${merchantName || 'عزيزنا التاجر'} في سفيرة للشحن 🎉 تم قبول واعتماد حسابك بنجاح.`;
                 window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(welcomeMsg)}`, '_blank');
             }
-            
-            // تحديث البيانات من السحاب فوراً
-            loadCloudData();
+
+            if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification("فشل التنفيذ", "error");
+            notifyMerchantAction("فشل التنفيذ", "error");
         }
     } catch (e) {
         console.error("Approval error:", e);
-        showNotification("خطأ في الاتصال بالسيرفر", "error");
+        notifyMerchantAction("خطأ في الاتصال بالسيرفر", "error");
     }
 }
-
-
-
+window.approveMerchantRequest = approveMerchantRequest;
 
 async function rejectMerchantRequest(id, merchantName) {
     if (!confirm(`هل أنت متأكد من رغبتك في رفض طلب التاجر (${merchantName || 'بدون اسم'})؟`)) return;
 
     try {
-        const res = await fetch(`${API_BASE_URL}/merchant-requests`, {
+        const apiBase = resolveMerchantApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchant-requests` : `${apiBase}/api/merchant-requests`;
+
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ requestId: id, action: 'reject' })
         });
 
         if (res.ok) {
-            showNotification("تم رفض طلب التاجر بنجاح ❌", "success");
-            loadCloudData(); // تحديث الجدول
+            notifyMerchantAction("تم رفض طلب التاجر بنجاح ❌", "success");
+            if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification("فشل تنفيذ عملية الرفض", "error");
+            notifyMerchantAction("فشل تنفيذ عملية الرفض", "error");
         }
     } catch (e) {
         console.error("Rejection error:", e);
-        showNotification("خطأ في الاتصال بالسيرفر", "error");
+        notifyMerchantAction("خطأ في الاتصال بالسيرفر", "error");
     }
 }
-
-// ربط الدالة بالنافذة العامة
 window.rejectMerchantRequest = rejectMerchantRequest;
-
 
 function openRejectMerchantModal(id) {
     const input = document.getElementById('rejectMerchantId');
     if (input) input.value = id;
     document.getElementById('rejectMerchantModal')?.classList.remove('hidden');
 }
+window.openRejectMerchantModal = openRejectMerchantModal;
 
 function closeRejectMerchantModal() {
     document.getElementById('rejectMerchantModal')?.classList.add('hidden');
 }
+window.closeRejectMerchantModal = closeRejectMerchantModal;
 
 // دالة شاملة لحفظ أو تحديث بيانات التاجر مع نوع الشحن
 function handleMerchantsSubmit(event) {
-    if (event) event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
 
     const nameInput = document.getElementById('merchantName');
     const phoneInput = document.getElementById('merchantPhone');
@@ -5621,89 +6342,109 @@ function handleMerchantsSubmit(event) {
         name: nameInput.value.trim(),
         phone: phoneInput.value.trim(),
         username: usernameInput ? usernameInput.value.trim() : nameInput.value.trim(),
-        shippingType: shippingTypeSelect ? shippingTypeSelect.value : 'inclusive' // شامل أو غير شامل الشحن
+        shippingType: shippingTypeSelect ? shippingTypeSelect.value : 'inclusive'
     };
 
-    // التحقق من وجود مصفوفة التجار وإضافة أو تحديث التاجر
-    if (typeof appData !== 'undefined') {
-        if (!appData.merchants) appData.merchants = [];
-        
-        // لو التاجر موجود مسبقاً بنحدثه، لو مش موجود بنضيفه
-        const existingIndex = appData.merchants.findIndex(m => m.name === merchantData.name || m.username === merchantData.username);
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    if (store && typeof store === 'object') {
+        if (!Array.isArray(store.merchants)) store.merchants = [];
+
+        const existingIndex = store.merchants.findIndex(
+            m => m && (m.name === merchantData.name || m.username === merchantData.username)
+        );
         if (existingIndex >= 0) {
-            appData.merchants[existingIndex] = { ...appData.merchants[existingIndex], ...merchantData };
+            store.merchants[existingIndex] = { ...store.merchants[existingIndex], ...merchantData };
         } else {
-            appData.merchants.push(merchantData);
+            store.merchants.push(merchantData);
+        }
+        if (typeof saveData === 'function') {
+            try { saveData(store); } catch (e) {}
         }
     }
 
-    // إغلاق النافذة المنسدلة بعد الحفظ
     const modal = document.getElementById('addMerchantModal');
     if (modal) {
         modal.classList.add('hidden');
         modal.style.display = 'none';
     }
 
-    // إرسال البيانات للسيرفر لو متوفر
-    if (typeof API_BASE !== 'undefined') {
-        fetch(`${API_BASE}/merchants`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(merchantData)
-        }).catch(err => console.log("Merchant sync note:", err));
-    }
+    const apiBase = resolveMerchantApiBase();
+    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
+    fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(merchantData)
+    }).catch(err => console.log("Merchant sync note:", err));
 
     alert('تم حفظ بيانات التاجر ونوع الشحن بنجاح');
-    
-    // إعادة رسم الجداول لتطبيق التغييرات
-    if (typeof renderMerchantTable === 'function') renderMerchantTable();
-}
 
-// ربط الدالة بالحدث العام
+    if (typeof renderMerchantTable === 'function') renderMerchantTable();
+    if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
+}
 window.handleMerchantsSubmit = handleMerchantsSubmit;
 
-
-
 async function handleMerchantSubmit(event) {
-    event.preventDefault();
-    const name = document.getElementById('merchantName').value;
-    const phone = document.getElementById('merchantPhone').value;
-    const username = document.getElementById('merchantUsername').value;
-    const pass = document.getElementById('merchantPassword').value;
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
 
+    const name = document.getElementById('merchantName')?.value?.trim() || '';
+    const phone = document.getElementById('merchantPhone')?.value?.trim() || '';
+    const username = document.getElementById('merchantUsername')?.value?.trim() || '';
+    const pass = document.getElementById('merchantPassword')?.value || '';
+
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
     const newMerchant = { id: Date.now(), name, phone, username };
-    if (!appData.merchants) appData.merchants = [];
-    appData.merchants.unshift(newMerchant);
+    if (store) {
+        if (!Array.isArray(store.merchants)) store.merchants = [];
+        store.merchants.unshift(newMerchant);
+    }
 
-    closeAddMerchantModal();
-    renderMerchantsSection();
-    showNotification("تم إضافة التاجر محلياً، جاري المزامنة...", "success");
+    if (typeof closeAddMerchantModal === 'function') closeAddMerchantModal();
+    if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
+    notifyMerchantAction("تم إضافة التاجر محلياً، جاري المزامنة...", "success");
 
     try {
-        const res = await fetch(`${API_BASE_URL}/merchants`, {
+        const apiBase = resolveMerchantApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, phone, username, pass })
         });
         if (res.ok) {
-            showNotification("تم الحفظ السحابي للتاجر بنجاح ☁️🚀", "success");
-            loadCloudData();
+            notifyMerchantAction("تم الحفظ السحابي للتاجر بنجاح ☁️🚀", "success");
+            if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification("فشل الحفظ على السيرفر", "error");
+            notifyMerchantAction("فشل الحفظ على السيرفر", "error");
         }
     } catch (err) {
-        showNotification("خطأ في الاتصال بالباك إند", "error");
+        notifyMerchantAction("خطأ في الاتصال بالباك إند", "error");
     }
 }
+window.handleMerchantSubmit = handleMerchantSubmit;
 
 function openMerchantProfile(merchantId) {
-    currentSelectedMerchantId = merchantId;
-    const merchants = (appData.users && appData.users.merchants) ? appData.users.merchants : (appData.merchants || []);
-    const merchant = merchants.find(m => String(m.id) === String(merchantId) || String(m.username) === String(merchantId) || String(m.storeName) === String(merchantId) || String(m.name) === String(merchantId));
+    window.currentSelectedMerchantId = merchantId;
+    if (typeof currentSelectedMerchantId !== 'undefined') {
+        currentSelectedMerchantId = merchantId;
+    }
+
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const merchants = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store?.merchants) ? store.merchants : []);
+
+    const merchant = merchants.find(m =>
+        m && (
+            String(m.id) === String(merchantId) ||
+            String(m.username) === String(merchantId) ||
+            String(m.storeName) === String(merchantId) ||
+            String(m.name) === String(merchantId)
+        )
+    );
 
     const storeName = merchant?.storeName || merchant?.name || merchantId;
     const phone = merchant?.phone || 'غير مسجل';
-    
+
     const nameEl = document.getElementById('modalMerchantName');
     const subEl = document.getElementById('modalMerchantSubDetails');
     if (nameEl) nameEl.innerText = `متجر / ${storeName}`;
@@ -5718,6 +6459,7 @@ function openMerchantProfile(merchantId) {
     }
     filterSelectedMerchantData();
 }
+window.openMerchantProfile = openMerchantProfile;
 
 function closeMerchantProfileModal() {
     const modal = document.getElementById('merchantProfileModal');
@@ -5725,30 +6467,44 @@ function closeMerchantProfileModal() {
         modal.classList.add('hidden');
         modal.style.display = 'none';
     }
-    currentSelectedMerchantId = null;
+    window.currentSelectedMerchantId = null;
+    if (typeof currentSelectedMerchantId !== 'undefined') {
+        currentSelectedMerchantId = null;
+    }
 }
+window.closeMerchantProfileModal = closeMerchantProfileModal;
 
 function filterSelectedMerchantData() {
-    if (!currentSelectedMerchantId) return;
+    const selectedId = (typeof currentSelectedMerchantId !== 'undefined' && currentSelectedMerchantId)
+        ? currentSelectedMerchantId
+        : window.currentSelectedMerchantId;
+    if (!selectedId) return;
 
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
     const dateFrom = document.getElementById('merchantFilterDateFrom')?.value || '';
     const dateTo = document.getElementById('merchantFilterDateTo')?.value || '';
     const statusFilter = document.getElementById('merchantFilterStatus')?.value || '';
 
-    const allShipments = appData.shipments || [];
-    let merchantShipments = allShipments.filter(sh => sh.merchantId === currentSelectedMerchantId || sh.merchant === currentSelectedMerchantId);
+    const allShipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    let merchantShipments = allShipments.filter(sh => {
+        if (!sh || sh.isDeleted) return false;
+        const mName = typeof sh.merchant === 'object' && sh.merchant ? (sh.merchant.name || sh.merchant.username) : sh.merchant;
+        return sh.merchantId === selectedId || mName === selectedId;
+    });
 
     merchantShipments = merchantShipments.filter(sh => {
         let matchDate = true;
-        const itemDate = (sh.createdAt || sh.date || '').split('T')[0];
+        const itemDate = String(sh.createdAt || sh.date || '').split('T')[0];
         if (dateFrom && itemDate < dateFrom) matchDate = false;
         if (dateTo && itemDate > dateTo) matchDate = false;
-        let matchStatus = !statusFilter || sh.status === statusFilter;
+        const matchStatus = !statusFilter || sh.status === statusFilter;
         return matchDate && matchStatus;
     });
 
     const totalCount = merchantShipments.length;
-    const totalDues = merchantShipments.filter(s => s.status === 'تم التسليم').reduce((sum, s) => sum + (parseFloat(s.amount || s.cost) - (parseFloat(s.merchantShipping || s.mShip) || 0)), 0);
+    const totalDues = merchantShipments
+        .filter(s => s && s.status === 'تم التسليم')
+        .reduce((sum, s) => sum + ((parseFloat(s.amount ?? s.cost) || 0) - (parseFloat(s.merchantShipping ?? s.mShip) || 0)), 0);
 
     const mStatTotal = document.getElementById('mStatTotalOrders');
     const mStatDues = document.getElementById('mStatTotalDues');
@@ -5764,19 +6520,23 @@ function filterSelectedMerchantData() {
         return;
     }
 
-    tbody.innerHTML = merchantShipments.map(sh => `
+    tbody.innerHTML = merchantShipments.map(sh => {
+        const amt = parseFloat(sh.amount ?? sh.cost) || 0;
+        const ship = parseFloat(sh.mShip ?? sh.merchantShipping) || 0;
+        return `
         <tr class="hover:bg-slate-50">
-            <td class="p-3 font-bold text-slate-800">#${sh.trackingNumber || sh.id}</td>
-            <td class="p-3">${sh.recipientName || sh.customer || 'عميل'}</td>
-            <td class="p-3 font-bold text-slate-800">${sh.amount || sh.cost} ج.م</td>
-            <td class="p-3 text-slate-500">${sh.mShip || 0} ج.م</td>
-            <td class="p-3 font-black text-emerald-600">${(sh.amount || sh.cost) - (sh.mShip || 0)} ج.م</td>
-            <td class="p-3"><span class="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">${sh.status || 'قيد التسليم'}</span></td>
-            <td class="p-3 text-slate-500 text-[11px]">${sh.addedBy || 'الأنور'}</td>
+            <td class="p-3 font-bold text-slate-800">#${escapeMerchantText(sh.trackingNumber || sh.id || '')}</td>
+            <td class="p-3">${escapeMerchantText(sh.recipientName || sh.customer || 'عميل')}</td>
+            <td class="p-3 font-bold text-slate-800">${escapeMerchantText(amt)} ج.م</td>
+            <td class="p-3 text-slate-500">${escapeMerchantText(ship)} ج.م</td>
+            <td class="p-3 font-black text-emerald-600">${escapeMerchantText(amt - ship)} ج.م</td>
+            <td class="p-3"><span class="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">${escapeMerchantText(sh.status || 'قيد التسليم')}</span></td>
+            <td class="p-3 text-slate-500 text-[11px]">${escapeMerchantText(sh.addedBy || 'الأونر')}</td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
 }
-
+window.filterSelectedMerchantData = filterSelectedMerchantData;
 
 // 2. إظهار أو إخفاء خانة كتابة اسم التاجر الخارجي لو اختار "تاجر غير مسجل"
 function toggleUnregisteredMerchantInput() {
@@ -5793,104 +6553,117 @@ function toggleUnregisteredMerchantInput() {
         customInput.value = '';
     }
 }
+window.toggleUnregisteredMerchantInput = toggleUnregisteredMerchantInput;
 
 // 3. دالة استخراج اسم التاجر الصحيح (سواء من القائمة أو من خانة التاجر الخارجي) وحفظه مع الـ shipments
 function getSelectedMerchantName() {
     const select = document.getElementById('newMerchantSelect');
     if (!select) return '';
-    
+
     if (select.value === 'unregistered_other') {
         const customInput = document.getElementById('customMerchantInput');
         return customInput ? customInput.value.trim() : 'تاجر خارجي';
     }
     return select.value;
 }
+window.getSelectedMerchantName = getSelectedMerchantName;
 
 // 4. ربط الشحنة بكارت الذاكرة الخاص بالتاجر وتتبعها داخل مصفوفة shipments
 function recordMerchantShipmentToMemory(shipmentData) {
+    if (!shipmentData || typeof shipmentData !== 'object') return;
     const merchantName = shipmentData.merchant || shipmentData.merchantName || getSelectedMerchantName() || "تاجر غير مسجل";
 
-    if (typeof appData === 'undefined') window.appData = {};
-    if (!appData.virtualMerchantsCards) {
-        appData.virtualMerchantsCards = {};
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    if (!store.virtualMerchantsCards || typeof store.virtualMerchantsCards !== 'object') {
+        store.virtualMerchantsCards = {};
     }
 
-    // إنشاء كارت التاجر في الذاكرة لو مش موجود
-    if (!appData.virtualMerchantsCards[merchantName]) {
-        appData.virtualMerchantsCards[merchantName] = {
+    if (!store.virtualMerchantsCards[merchantName]) {
+        store.virtualMerchantsCards[merchantName] = {
             name: merchantName,
             createdAt: new Date().toISOString(),
-            shipments: [] // مصفوفة الشحنات الخاصة بالتاجر
+            shipments: []
         };
     }
 
-    // إضافة الشحنة لكارت التاجر بالتاريخ والبيانات
-    appData.virtualMerchantsCards[merchantName].shipments.push({
+    store.virtualMerchantsCards[merchantName].shipments.push({
         ...shipmentData,
         dateAdded: new Date().toLocaleString()
     });
 
-    // التأكد من وجود مصفوفة shipments العامة في النظام وتحديثها
-    if (!appData.shipments) appData.shipments = [];
+    if (!Array.isArray(store.shipments)) store.shipments = [];
 }
+window.recordMerchantShipmentToMemory = recordMerchantShipmentToMemory;
 
 // ==========================================
 // دالة جلب وعرض المناديب وتعبئة قوائم التوزيع
 // ==========================================
 async function loadCouriersTable() {
     try {
-        const response = await fetch(`${API_BASE_URL}/couriers`);
+        const apiBase = resolveMerchantApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/couriers` : `${apiBase}/api/couriers`;
+        const response = await fetch(endpoint, { cache: 'no-store' });
         if (!response.ok) return;
-        const couriers = await response.json();
+        const rawCouriers = await response.json();
+        const couriers = Array.isArray(rawCouriers) ? rawCouriers : (Array.isArray(rawCouriers?.data) ? rawCouriers.data : []);
 
-        appData.couriers = couriers;
-        if (appData.users) appData.users.couriers = couriers;
+        const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+        if (store) {
+            store.couriers = couriers;
+            if (store.users && typeof store.users === 'object') store.users.couriers = couriers;
+        }
 
-        // 1. تحديث جدول المناديب (في صفحة إدارة المناديب)
         const tbody = document.querySelector('#couriersTableBody') || document.querySelector('#couriers-table');
         if (tbody) {
             tbody.innerHTML = couriers.map((c, index) => `
                 <tr class="border-b hover:bg-slate-50">
                     <td class="p-3">${index + 1}</td>
-                    <td class="p-3 font-bold">${c.name || 'مندوب'}</td>
-                    <td class="p-3">${c.phone || ''}</td>
-                    <td class="p-3">${c.zone || c.city || 'عام'}</td>
+                    <td class="p-3 font-bold">${escapeMerchantText(c.name || 'مندوب')}</td>
+                    <td class="p-3">${escapeMerchantText(c.phone || '')}</td>
+                    <td class="p-3">${escapeMerchantText(c.zone || c.city || 'عام')}</td>
                     <td class="p-3 text-center">
-                        <button class="text-rose-600 hover:text-rose-800 font-bold" onclick="deleteCourier('${c._id || c.id}')"><i class="fa-solid fa-trash"></i></button>
+                        <button type="button" class="text-rose-600 hover:text-rose-800 font-bold" onclick="deleteCourier('${escapeMerchantJsArg(c._id || c.id || '')}')"><i class="fa-solid fa-trash"></i></button>
                     </td>
                 </tr>
             `).join('') || `<tr><td colspan="5" class="text-center py-4 text-slate-400">لا توجد مناديب مسجلين</td></tr>`;
         }
 
-        // 2. تحديث قائمة اختيار المناديب في لوحة التوزيع اللوجستي (Dropdown)
         const courierSelects = document.querySelectorAll('#courierSelectBox, select[name="courier"], .courier-dropdown-select');
         courierSelects.forEach(selectBox => {
             const currentValue = selectBox.value;
             selectBox.innerHTML = '<option value="">اختر المندوب للتحويل الجماعي...</option>';
             couriers.forEach(c => {
                 const courierName = c.name || c.username || 'مندوب';
-                selectBox.innerHTML += `<option value="${courierName}">${courierName} (${c.phone || ''})</option>`;
+                selectBox.innerHTML += `<option value="${escapeMerchantText(courierName)}">${escapeMerchantText(courierName)} (${escapeMerchantText(c.phone || '')})</option>`;
             });
             selectBox.value = currentValue;
         });
-        
+
         console.log("تم تحديث جدول المناديب وقوائم التوزيع بنجاح 🚀");
     } catch (err) {
         console.error("Error loading couriers table:", err);
     }
 }
 window.loadCouriersTable = loadCouriersTable;
+
 async function renderCouriersSection() {
     const container = document.getElementById('couriersGridContainer');
     if (!container) return;
 
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+
     try {
-        const res = await fetch(`${API_BASE}/couriers`);
+        const apiBase = resolveMerchantApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/couriers` : `${apiBase}/api/couriers`;
+        const res = await fetch(endpoint, { cache: 'no-store' });
         let couriers = [];
         if (res.ok) {
-            couriers = await res.json();
+            const raw = await res.json();
+            couriers = Array.isArray(raw) ? raw : (Array.isArray(raw?.data) ? raw.data : []);
         } else {
-            couriers = (appData.users && appData.users.couriers) ? appData.users.couriers : (appData.couriers || []);
+            couriers = (store?.users && Array.isArray(store.users.couriers))
+                ? store.users.couriers
+                : (Array.isArray(store?.couriers) ? store.couriers : []);
         }
 
         if (couriers.length === 0) {
@@ -5902,16 +6675,17 @@ async function renderCouriersSection() {
             const isCairo = c.type === 'cairo' || !c.city;
             const badgeText = isCairo ? 'مندوب القاهرة الكبرى' : `مندوب محافظة: ${c.city || c.zone || 'محدد'}`;
             const badgeColor = isCairo ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700';
+            const cKey = escapeMerchantJsArg(c.id || c.username || c.name || '');
 
             return `
-                <div onclick="openCourierProfile('${c.id || c.username || c.name}')" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3 cursor-pointer hover:shadow-md transition">
+                <div onclick="if(typeof openCourierProfile==='function')openCourierProfile('${cKey}')" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3 cursor-pointer hover:shadow-md transition">
                     <div class="flex justify-between items-start">
                         <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold text-lg"><i class="fa-solid fa-motorcycle"></i></div>
-                        <span class="${badgeColor} text-[10px] font-bold px-2 py-0.5 rounded-full">${badgeText}</span>
+                        <span class="${badgeColor} text-[10px] font-bold px-2 py-0.5 rounded-full">${escapeMerchantText(badgeText)}</span>
                     </div>
                     <div>
-                        <div class="font-bold text-slate-900 text-sm">${c.name}</div>
-                        <p class="text-xs text-slate-500 font-mono mt-0.5">الهاتف: ${c.phone} | المنطقة: ${c.zone || c.area || 'عام'}</p>
+                        <div class="font-bold text-slate-900 text-sm">${escapeMerchantText(c.name || '')}</div>
+                        <p class="text-xs text-slate-500 font-mono mt-0.5">الهاتف: ${escapeMerchantText(c.phone || '')} | المنطقة: ${escapeMerchantText(c.zone || c.area || 'عام')}</p>
                     </div>
                 </div>
             `;
@@ -5920,13 +6694,42 @@ async function renderCouriersSection() {
         container.innerHTML = `<div class="col-span-full p-6 text-center text-red-400">حدث خطأ أثناء تحميل المناديب</div>`;
     }
 }
+window.renderCouriersSection = renderCouriersSection;
+
+function resolveCourierFinanceApiBase() {
+    if (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) {
+        return String(API_BASE_URL).replace(/\/+$/, '');
+    }
+    if (typeof API_BASE !== 'undefined' && API_BASE) {
+        return String(API_BASE).replace(/\/+$/, '');
+    }
+    if (typeof window !== 'undefined' && (window.API_URL || window.API_BASE_URL)) {
+        return String(window.API_URL || window.API_BASE_URL).replace(/\/+$/, '');
+    }
+    return 'https://safira-logistic.vercel.app/api';
+}
+
+function escapeCourierFinanceHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function notifyCourierFinance(msg, type = 'info') {
+    if (typeof showNotification === 'function') {
+        showNotification(msg, type);
+    }
+}
 
 async function handleSaveCourier(event) {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
     }
-    
+
     const nameInput = document.getElementById('courierNameInput');
     const phoneInput = document.getElementById('courierPhoneInput');
     const passwordInput = document.getElementById('courierPassInput');
@@ -5947,44 +6750,55 @@ async function handleSaveCourier(event) {
     }
 
     if (!name || !phone) {
-        showNotification("يرجى إدخال اسم المندوب ورقم الهاتف على الأقل", "error");
+        notifyCourierFinance("يرجى إدخال اسم المندوب ورقم الهاتف على الأقل", "error");
         return;
     }
 
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
     const newCourier = { id: Date.now(), name, phone, password, type, zone: selectedZone, status: 'متاح' };
-    if (!appData.couriers) appData.couriers = [];
-    appData.couriers.unshift(newCourier);
+    if (!Array.isArray(store.couriers)) store.couriers = [];
+    store.couriers.unshift(newCourier);
 
-    closeAddCourierModal();
+    if (typeof closeAddCourierModal === 'function') closeAddCourierModal();
     if (typeof renderCouriersSection === 'function') renderCouriersSection();
 
-    showNotification("تم إضافة المندوب محلياً، جاري فتح رسالة الواتساب...", "info");
+    notifyCourierFinance("تم إضافة المندوب محلياً، جاري فتح رسالة الواتساب...", "info");
 
-    const formattedPhone = phone.startsWith('0') ? '2' + phone : '20' + phone.replace(/^0+/, '');
-    const resetPassLink = `https://moamen0996.github.io/safira-courier-frontend/reset-password.html?phone=${phone}`;
+    const cleanPhone = String(phone).replace(/\D+/g, '');
+    const formattedPhone = cleanPhone.startsWith('20')
+        ? cleanPhone
+        : (cleanPhone.startsWith('0') ? '2' + cleanPhone : '20' + cleanPhone.replace(/^0+/, ''));
+    const resetPassLink = `https://moamen0996.github.io/safira-courier-frontend/reset-password.html?phone=${encodeURIComponent(phone)}`;
     const courierMsg = `أهلاً بك يا ${name} كمندوب ميداني في شركة سفيرة للخدمات اللوجستية والشحن 🛵\nرابط تفعيل حسابك:\n${resetPassLink}`;
     window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(courierMsg)}`, '_blank');
 
     try {
-        const response = await fetch(`${API_BASE}/couriers`, {
+        const apiBase = resolveCourierFinanceApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/couriers` : `${apiBase}/api/couriers`;
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, phone, password, type, zone: selectedZone, status: 'متاح' })
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (response.ok && result.success) {
-            showNotification("تم مزامنة المندوب سحابياً بنجاح ☁️🚀", "success");
-            loadCloudData();
+            notifyCourierFinance("تم مزامنة المندوب سحابياً بنجاح ☁️🚀", "success");
+            if (typeof loadCloudData === 'function') loadCloudData();
         } else {
-            showNotification(result.message || "فشل الحفظ على السيرفر", "error");
+            notifyCourierFinance(result.message || "فشل الحفظ على السيرفر", "error");
         }
     } catch (err) {
-        showNotification("خطأ في الاتصال بالباك إند أثناء المزامنة", "error");
+        notifyCourierFinance("خطأ في الاتصال بالباك إند أثناء المزامنة", "error");
     }
 }
+window.handleSaveCourier = handleSaveCourier;
 
 function openCourierProfile(courierId) {
-    currentSelectedCourierId = courierId;
+    window.currentSelectedCourierId = courierId;
+    if (typeof currentSelectedCourierId !== 'undefined') {
+        currentSelectedCourierId = courierId;
+    }
+
     const modal = document.getElementById('courierProfileModal');
     if (modal) {
         document.body.appendChild(modal);
@@ -5993,17 +6807,28 @@ function openCourierProfile(courierId) {
         modal.style.setProperty('z-index', '999999', 'important');
     }
 
-    const couriers = (appData.users && appData.users.couriers) ? appData.users.couriers : (appData.couriers || []);
-    let courier = couriers.find(c => String(c.id) === String(courierId) || String(c._id) === String(courierId) || String(c.username) === String(courierId) || String(c.name) === String(courierId));
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const couriers = (store?.users && Array.isArray(store.users.couriers))
+        ? store.users.couriers
+        : (Array.isArray(store?.couriers) ? store.couriers : []);
+    const courier = couriers.find(c =>
+        c && (
+            String(c.id) === String(courierId) ||
+            String(c._id) === String(courierId) ||
+            String(c.username) === String(courierId) ||
+            String(c.name) === String(courierId)
+        )
+    );
 
     if (courier) {
         const nameEl = document.getElementById('modalCourierName');
         const detailsEl = document.getElementById('modalCouriersSubDetails');
-        if (nameEl) nameEl.innerText = courier.name;
-        if (detailsEl) detailsEl.innerText = `هاتف: ${courier.phone} | المنطقة: ${courier.zone || courier.area || 'عام'}`;
+        if (nameEl) nameEl.innerText = courier.name || '';
+        if (detailsEl) detailsEl.innerText = `هاتف: ${courier.phone || ''} | المنطقة: ${courier.zone || courier.area || 'عام'}`;
         filterSelectedCourierData();
     }
 }
+window.openCourierProfile = openCourierProfile;
 
 function closeCourierProfileModal() {
     const modal = document.getElementById('courierProfileModal');
@@ -6011,32 +6836,42 @@ function closeCourierProfileModal() {
         modal.classList.add('hidden');
         modal.style.display = 'none';
     }
-    currentSelectedCourierId = null;
+    window.currentSelectedCourierId = null;
+    if (typeof currentSelectedCourierId !== 'undefined') {
+        currentSelectedCourierId = null;
+    }
 }
+window.closeCourierProfileModal = closeCourierProfileModal;
 
 function filterSelectedCourierData() {
-    if (!currentSelectedCourierId) return;
+    const selectedId = (typeof currentSelectedCourierId !== 'undefined' && currentSelectedCourierId)
+        ? currentSelectedCourierId
+        : window.currentSelectedCourierId;
+    if (!selectedId) return;
 
+    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
     const dateFrom = document.getElementById('courierFilterDateFrom')?.value || '';
     const dateTo = document.getElementById('courierFilterDateTo')?.value || '';
     const statusFilter = document.getElementById('courierFilterStatus')?.value || '';
 
-    const allShipments = appData.shipments || [];
-    let courierShipments = allShipments.filter(sh => sh.courierId === currentSelectedCourierId || sh.courier === currentSelectedCourierId);
+    const allShipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    let courierShipments = allShipments.filter(sh => sh && (sh.courierId === selectedId || sh.courier === selectedId));
 
     courierShipments = courierShipments.filter(sh => {
         let matchDate = true;
-        const itemDate = (sh.createdAt || sh.date || '').split('T')[0];
+        const itemDate = String(sh.createdAt || sh.date || '').split('T')[0];
         if (dateFrom && itemDate < dateFrom) matchDate = false;
         if (dateTo && itemDate > dateTo) matchDate = false;
-        let matchStatus = !statusFilter || sh.status === statusFilter;
+        const matchStatus = !statusFilter || sh.status === statusFilter;
         return matchDate && matchStatus;
     });
 
     const totalCount = courierShipments.length;
-    const deliveredCount = courierShipments.filter(s => s.status === 'تم التسليم').length;
-    const returnedCount = courierShipments.filter(s => s.status === 'مرتجع').length;
-    const collectedMoney = courierShipments.filter(s => s.status === 'تم التسليم').reduce((sum, s) => sum + (parseFloat(s.amount || s.cost) || 0), 0);
+    const deliveredCount = courierShipments.filter(s => s && s.status === 'تم التسليم').length;
+    const returnedCount = courierShipments.filter(s => s && s.status === 'مرتجع').length;
+    const collectedMoney = courierShipments
+        .filter(s => s && s.status === 'تم التسليم')
+        .reduce((sum, s) => sum + (parseFloat(s.amount ?? s.cost) || 0), 0);
 
     if (document.getElementById('cStatTotalOrders')) document.getElementById('cStatTotalOrders').innerText = totalCount;
     if (document.getElementById('cStatDelivered')) document.getElementById('cStatDelivered').innerText = deliveredCount;
@@ -6051,37 +6886,38 @@ function filterSelectedCourierData() {
         return;
     }
 
-    tbody.innerHTML = courierShipments.map(sh => `
+    tbody.innerHTML = courierShipments.map(sh => {
+        const mName = typeof sh.merchant === 'object' && sh.merchant ? (sh.merchant.name || sh.merchant.username) : sh.merchant;
+        return `
         <tr class="hover:bg-slate-50">
-            <td class="p-3 font-bold text-slate-800">#${sh.trackingNumber || sh.id}</td>
-            <td class="p-3">${sh.merchant || 'غير محدد'}</td>
-            <td class="p-3">${sh.recipientName || sh.customer || 'عميل'}</td>
-            <td class="p-3 font-black text-slate-800">${sh.amount || sh.cost} ج.م</td>
-            <td class="p-3"><span class="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">${sh.status || 'قيد التسليم'}</span></td>
-            <td class="p-3 text-slate-500 text-[11px]">${sh.addedBy || 'الأنور'}</td>
+            <td class="p-3 font-bold text-slate-800">#${escapeCourierFinanceHtml(sh.trackingNumber || sh.id || '')}</td>
+            <td class="p-3">${escapeCourierFinanceHtml(mName || 'غير محدد')}</td>
+            <td class="p-3">${escapeCourierFinanceHtml(sh.recipientName || sh.customer || 'عميل')}</td>
+            <td class="p-3 font-black text-slate-800">${escapeCourierFinanceHtml(sh.amount ?? sh.cost ?? 0)} ج.م</td>
+            <td class="p-3"><span class="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">${escapeCourierFinanceHtml(sh.status || 'قيد التسليم')}</span></td>
+            <td class="p-3 text-slate-500 text-[11px]">${escapeCourierFinanceHtml(sh.addedBy || 'الأنور')}</td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
 }
+window.filterSelectedCourierData = filterSelectedCourierData;
 
 // --- دالة موحدة لفتح الخرائط وتتبع المواقع بدقة ---
-window.openOrderLocationOnMap = window.openOrderLocationOnMap || function(lat, lng, address, governorate, city, mapType) {
+window.openOrderLocationOnMap = window.openOrderLocationOnMap || function (lat, lng, address, governorate, city, mapType) {
     const query = encodeURIComponent(address || city || governorate || "Egypt");
-    let url = "";
-    if (mapType === 'apple') {
-        url = `https://maps.apple.com/?q=${query}`;
-    } else {
-        url = `https://www.google.com/maps/search/?api=1&query=${query}`;
-    }
+    const url = mapType === 'apple'
+        ? `https://maps.apple.com/?q=${query}`
+        : `https://www.google.com/maps/search/?api=1&query=${query}`;
     window.open(url, '_blank');
 };
 
-window.openCourierMap = window.openCourierMap || function(lat, lng, name, mapType) {
+window.openCourierMap = window.openCourierMap || function (lat, lng, name, mapType) {
     const query = encodeURIComponent(name || "Courier Location");
-    let url = mapType === 'apple' ? `https://maps.apple.com/?q=${query}` : `https://www.google.com/maps/search/?api=1&query=${query}`;
+    const url = mapType === 'apple' ? `https://maps.apple.com/?q=${query}` : `https://www.google.com/maps/search/?api=1&query=${query}`;
     window.open(url, '_blank');
 };
 
-window.openCourierMapModal = window.openCourierMapModal || function() {
+window.openCourierMapModal = window.openCourierMapModal || function () {
     document.getElementById('courierMapModal')?.classList.remove('hidden');
 };
 
@@ -6089,41 +6925,43 @@ window.openCourierMapModal = window.openCourierMapModal || function() {
 // 10. الإدارة المالية والخزينة والمصروفات
 // ==========================================
 function renderCourierFinancialTables() {
-    if (typeof appData === 'undefined') window.appData = {};
-    if (!appData.payoutRequests) appData.payoutRequests = [];
-    if (!appData.settlementRequests) appData.settlementRequests = [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    if (!Array.isArray(store.payoutRequests)) store.payoutRequests = [];
+    if (!Array.isArray(store.settlementRequests)) store.settlementRequests = [];
 
     const payoutBody = document.getElementById('courierPayoutRequestsBody');
     if (payoutBody) {
-        payoutBody.innerHTML = appData.payoutRequests.map(item => `
+        payoutBody.innerHTML = store.payoutRequests.map(item => `
             <tr class="border-b hover:bg-slate-50">
-                <td class="p-2.5 font-bold text-slate-800">${item.courierName || ''}</td>
-                <td class="p-2.5 font-bold font-mono text-amber-600">${item.amount || 0} ج.م</td>
-                <td class="p-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">${item.status || 'معلق'}</span></td>
-                <td class="p-2.5"><button onclick="approvePayout('${item.id}')" class="bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-[10px]">اعتماد</button></td>
+                <td class="p-2.5 font-bold text-slate-800">${escapeCourierFinanceHtml(item.courierName || '')}</td>
+                <td class="p-2.5 font-bold font-mono text-amber-600">${escapeCourierFinanceHtml(item.amount || 0)} ج.م</td>
+                <td class="p-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">${escapeCourierFinanceHtml(item.status || 'معلق')}</span></td>
+                <td class="p-2.5"><button type="button" onclick="approvePayout('${escapeCourierFinanceHtml(item.id || '')}')" class="bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-[10px]">اعتماد</button></td>
             </tr>
         `).join('') || `<tr><td colspan="4" class="p-3 text-center text-slate-400">لا توجد طلبات مستحقات</td></tr>`;
     }
 
     const settlementBody = document.getElementById('courierSettlementRequestsBody');
     if (settlementBody) {
-        settlementBody.innerHTML = appData.settlementRequests.map(item => `
+        settlementBody.innerHTML = store.settlementRequests.map(item => `
             <tr class="border-b hover:bg-slate-50">
-                <td class="p-2.5 font-bold text-slate-800">${item.courierName || ''} (${item.city || ''})</td>
-                <td class="p-2.5 font-bold font-mono text-indigo-600">${item.netAmount || 0} ج.م</td>
-                <td class="p-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700">${item.status || 'معلق'}</span></td>
-                <td class="p-2.5"><button onclick="approveSettlement('${item.id}')" class="bg-indigo-600 text-white px-2.5 py-1 rounded-lg text-[10px]">اعتماد</button></td>
+                <td class="p-2.5 font-bold text-slate-800">${escapeCourierFinanceHtml(item.courierName || '')} (${escapeCourierFinanceHtml(item.city || '')})</td>
+                <td class="p-2.5 font-bold font-mono text-indigo-600">${escapeCourierFinanceHtml(item.netAmount || 0)} ج.م</td>
+                <td class="p-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700">${escapeCourierFinanceHtml(item.status || 'معلق')}</span></td>
+                <td class="p-2.5"><button type="button" onclick="approveSettlement('${escapeCourierFinanceHtml(item.id || '')}')" class="bg-indigo-600 text-white px-2.5 py-1 rounded-lg text-[10px]">اعتماد</button></td>
             </tr>
         `).join('') || `<tr><td colspan="4" class="p-3 text-center text-slate-400">لا توجد طلبات تسوية</td></tr>`;
     }
 }
+window.renderCourierFinancialTables = renderCourierFinancialTables;
 
-window.approvePayout = async function(id) {
-    const req = appData.payoutRequests.find(r => r.id === id);
+window.approvePayout = async function (id) {
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const req = (Array.isArray(store.payoutRequests) ? store.payoutRequests : []).find(r => r && r.id === id);
     if (req) {
         req.status = 'تم الصرف';
-        if (!appData.expenses) appData.expenses = [];
-        
+        if (!Array.isArray(store.expenses)) store.expenses = [];
+
         const newExpense = {
             id: `EXP-${Date.now()}`,
             title: `صرف مستحقات المندوب (${req.courierName})`,
@@ -6132,13 +6970,13 @@ window.approvePayout = async function(id) {
             date: new Date().toISOString().split('T')[0],
             type: 'تشغيلي'
         };
-        
-        appData.expenses.unshift(newExpense);
-        
-        // ☁️ الحفظ الفوري في سحابة MongoDB عبر الـ API المركزي
+
+        store.expenses.unshift(newExpense);
+
         try {
-            const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-            await fetch(`${apiBase}/finance`, {
+            const apiBase = resolveCourierFinanceApiBase();
+            const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+            await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ type: 'expenses', ...newExpense })
@@ -6149,16 +6987,17 @@ window.approvePayout = async function(id) {
 
         renderCourierFinancialTables();
         renderFinancePage();
-        showNotification("تم اعتماد الصرف بنجاح", "success");
+        notifyCourierFinance("تم اعتماد الصرف بنجاح", "success");
     }
 };
 
-window.approveSettlement = async function(id) {
-    const req = appData.settlementRequests.find(r => r.id === id);
+window.approveSettlement = async function (id) {
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const req = (Array.isArray(store.settlementRequests) ? store.settlementRequests : []).find(r => r && r.id === id);
     if (req) {
         req.status = 'تم التسوية';
-        if (!appData.incomes) appData.incomes = [];
-        
+        if (!Array.isArray(store.incomes)) store.incomes = [];
+
         const newIncome = {
             id: `REV-${Date.now()}`,
             title: `تسوية حساب توريد - ${req.city} - ${req.courierName}`,
@@ -6166,13 +7005,13 @@ window.approveSettlement = async function(id) {
             category: 'تسوية قادِم',
             date: new Date().toISOString().split('T')[0]
         };
-        
-        appData.incomes.unshift(newIncome);
-        
-        // ☁️ الحفظ الفوري في سحابة MongoDB عبر الـ API المركزي
+
+        store.incomes.unshift(newIncome);
+
         try {
-            const apiBase = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '/api';
-            await fetch(`${apiBase}/finance`, {
+            const apiBase = resolveCourierFinanceApiBase();
+            const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+            await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ type: 'revenues', ...newIncome })
@@ -6183,57 +7022,56 @@ window.approveSettlement = async function(id) {
 
         renderCourierFinancialTables();
         renderFinancePage();
-        showNotification("تم اعتماد التسوية وإيداع المبلغ", "success");
+        notifyCourierFinance("تم اعتماد التسوية وإيداع المبلغ", "success");
     }
 };
-
 
 async function renderFinancePage() {
     if (typeof ensureAppDataStructure === 'function') {
         ensureAppDataStructure();
     }
 
-const filterSoftDeletedFinance = () => {
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+
+    const filterSoftDeletedFinance = () => {
         if (typeof getSoftDeletedFinanceIds !== 'function') return;
         const deletedIds = getSoftDeletedFinanceIds();
-        appData.incomes = (Array.isArray(appData.incomes) ? appData.incomes : []).filter(
+        store.incomes = (Array.isArray(store.incomes) ? store.incomes : []).filter(
             item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
         );
-        appData.expenses = (Array.isArray(appData.expenses) ? appData.expenses : []).filter(
+        store.expenses = (Array.isArray(store.expenses) ? store.expenses : []).filter(
             item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
         );
     };
 
     filterSoftDeletedFinance();
-    
-    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? API_BASE_URL
-        : 'https://safira-logistic.vercel.app/api';
-    const apiBase = rawBase.replace(/\/+$/, '');
+
+    const apiBase = resolveCourierFinanceApiBase();
+    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
 
     try {
-        const res = await fetch(`${apiBase}/finance`, {
+        const res = await fetch(endpoint, {
             method: 'GET',
             headers: { 'Content-Type': 'application/json' },
             cache: 'no-store'
         });
 
         if (res.ok) {
-            const payload = await res.json();
-            // دعم أكثر من شكل محتمل لرد الـ API (مصفوفة مباشرة أو كائن بداخله incomes/expenses أو items/data)
+            const payload = await res.json().catch(() => ({}));
             const list = Array.isArray(payload)
                 ? payload
-                : (Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.data) ? payload.data : null));
+                : (Array.isArray(payload?.items) ? payload.items : (Array.isArray(payload?.data) ? payload.data : null));
 
             if (list) {
-                appData.incomes = list.filter(i => i.type === 'revenues' || i.type === 'income');
-                appData.expenses = list.filter(i => i.type === 'expenses' || i.type === 'expense');
-            } else {
-                if (Array.isArray(payload.incomes)) appData.incomes = payload.incomes;
-                else if (Array.isArray(payload.revenues)) appData.incomes = payload.revenues;
+                store.incomes = list.filter(i => i && (i.type === 'revenues' || i.type === 'income'));
+                store.expenses = list.filter(i => i && (i.type === 'expenses' || i.type === 'expense'));
+            } else if (payload && typeof payload === 'object') {
+                if (Array.isArray(payload.incomes)) store.incomes = payload.incomes;
+                else if (Array.isArray(payload.revenues)) store.revenues = payload.revenues;
 
-                if (Array.isArray(payload.expenses)) appData.expenses = payload.expenses;
+                if (Array.isArray(payload.expenses)) store.expenses = payload.expenses;
             }
+            filterSoftDeletedFinance();
         }
     } catch (err) {
         console.error('Failed to load finance data:', err);
@@ -6241,19 +7079,21 @@ const filterSoftDeletedFinance = () => {
 
     const incomeBody = document.getElementById('incomeTableBody');
     let totalIn = 0;
+    const incomesList = Array.isArray(store.incomes) ? store.incomes : (Array.isArray(store.revenues) ? store.revenues : []);
     if (incomeBody) {
-        incomeBody.innerHTML = (appData.incomes || []).map(item => {
+        incomeBody.innerHTML = incomesList.map(item => {
+            if (!item) return '';
             const amt = parseFloat(item.amount) || 0;
             totalIn += amt;
             const itemId = item._id || item.id || '';
             const itemDate = item.date || (item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-EG') : '-');
             return `
                 <tr class="border-b hover:bg-slate-50 transition">
-                    <td class="p-3 font-bold text-slate-900">${item.title || '-'}</td>
-                    <td class="p-3 font-mono font-bold text-emerald-600">+${amt} ج.م</td>
-                    <td class="p-3"><span class="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md">${item.category || 'إيراد'}</span></td>
-                    <td class="p-3 text-slate-500">${itemDate}</td>
-                    <td class="p-3"><button onclick="deleteIncome('${itemId}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
+                    <td class="p-3 font-bold text-slate-900">${escapeCourierFinanceHtml(item.title || '-')}</td>
+                    <td class="p-3 font-mono font-bold text-emerald-600">+${escapeCourierFinanceHtml(amt)} ج.م</td>
+                    <td class="p-3"><span class="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md">${escapeCourierFinanceHtml(item.category || 'إيراد')}</span></td>
+                    <td class="p-3 text-slate-500">${escapeCourierFinanceHtml(itemDate)}</td>
+                    <td class="p-3"><button type="button" onclick="deleteIncome('${escapeCourierFinanceHtml(itemId)}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
                 </tr>
             `;
         }).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد إيرادات مسجلة</td></tr>`;
@@ -6261,19 +7101,21 @@ const filterSoftDeletedFinance = () => {
 
     const expenseBody = document.getElementById('expenseTableBody');
     let totalOut = 0;
+    const expensesList = Array.isArray(store.expenses) ? store.expenses : [];
     if (expenseBody) {
-        expenseBody.innerHTML = (appData.expenses || []).map(item => {
+        expenseBody.innerHTML = expensesList.map(item => {
+            if (!item) return '';
             const amt = parseFloat(item.amount) || 0;
             totalOut += amt;
             const itemId = item._id || item.id || '';
             const itemDate = item.date || (item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-EG') : '-');
             return `
                 <tr class="border-b hover:bg-slate-50 transition">
-                    <td class="p-3 font-bold text-slate-900">${item.title || item.desc || '-'}</td>
-                    <td class="p-3 font-mono font-bold text-rose-600">-${amt} ج.م</td>
-                    <td class="p-3 text-slate-600">${item.person || item.type || 'تشغيلي'}</td>
-                    <td class="p-3 text-slate-500">${itemDate}</td>
-                    <td class="p-3"><button onclick="deleteExpense('${itemId}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
+                    <td class="p-3 font-bold text-slate-900">${escapeCourierFinanceHtml(item.title || item.desc || '-')}</td>
+                    <td class="p-3 font-mono font-bold text-rose-600">-${escapeCourierFinanceHtml(amt)} ج.م</td>
+                    <td class="p-3 text-slate-600">${escapeCourierFinanceHtml(item.person || item.type || 'تشغيلي')}</td>
+                    <td class="p-3 text-slate-500">${escapeCourierFinanceHtml(itemDate)}</td>
+                    <td class="p-3"><button type="button" onclick="deleteExpense('${escapeCourierFinanceHtml(itemId)}')" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash"></i></button></td>
                 </tr>
             `;
         }).join('') || `<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد مصروفات مسجلة</td></tr>`;
@@ -6289,6 +7131,8 @@ const filterSoftDeletedFinance = () => {
         netBalanceEl.className = `text-xl font-black mt-1 ${netBalance >= 0 ? 'text-safira-600' : 'text-rose-600'}`;
     }
 }
+window.renderFinancePage = renderFinancePage;
+
 function openAddIncomeModal() {
     const modal = document.getElementById('addIncomeModal');
     if (modal) {
@@ -6297,10 +7141,16 @@ function openAddIncomeModal() {
         modal.style.setProperty('display', 'flex', 'important');
     }
 }
+window.openAddIncomeModal = openAddIncomeModal;
+
 function closeAddIncomeModal() {
     const modal = document.getElementById('addIncomeModal');
-    if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
 }
+window.closeAddIncomeModal = closeAddIncomeModal;
 
 function openAddExpenseModal() {
     const modal = document.getElementById('addExpenseModal');
@@ -6310,34 +7160,40 @@ function openAddExpenseModal() {
         modal.style.setProperty('display', 'flex', 'important');
     }
 }
+window.openAddExpenseModal = openAddExpenseModal;
+
 function closeAddExpenseModal() {
     const modal = document.getElementById('addExpenseModal');
-    if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
 }
+window.closeAddExpenseModal = closeAddExpenseModal;
 
 async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل الخزينة') {
     if (!id) return;
-    window.appData = window.appData || {};
-    appData.incomes = Array.isArray(appData.incomes) ? appData.incomes : [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    store.incomes = Array.isArray(store.incomes) ? store.incomes : [];
 
-    const targetIndex = appData.incomes.findIndex(
-        i => String(i._id || i.id) === String(id)
+    const targetIndex = store.incomes.findIndex(
+        i => i && String(i._id || i.id) === String(id)
     );
     if (targetIndex === -1) return;
 
     const removedItem = {
-        ...appData.incomes[targetIndex],
-        type: appData.incomes[targetIndex].type || 'revenues'
+        ...store.incomes[targetIndex],
+        type: store.incomes[targetIndex].type || 'revenues'
     };
 
     if (typeof recordSoftDelete === 'function') {
         recordSoftDelete('finance', removedItem, reason);
     }
 
-    appData.incomes.splice(targetIndex, 1);
+    store.incomes.splice(targetIndex, 1);
 
     if (typeof saveData === 'function') {
-        saveData(appData);
+        saveData(store);
     }
 
     if (typeof renderFinancePage === 'function') {
@@ -6348,18 +7204,14 @@ async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل
         renderSoftDeleteData();
     }
 
-    if (typeof showNotification === 'function') {
-        showNotification("تم نقل الإيراد إلى سجل المحذوفات الناعمة", "success");
-    }
+    notifyCourierFinance("تم نقل الإيراد إلى سجل المحذوفات الناعمة", "success");
 
     try {
-        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-            ? API_BASE_URL
-            : 'https://safira-logistic.vercel.app/api';
-        const apiBase = rawBase.replace(/\/+$/, '');
+        const apiBase = resolveCourierFinanceApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
         const targetId = removedItem._id || removedItem.id;
         if (targetId) {
-            await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=revenues`, {
+            await fetch(`${endpoint}?id=${encodeURIComponent(targetId)}&type=revenues`, {
                 method: 'DELETE'
             }).catch(() => null);
         }
@@ -6370,27 +7222,27 @@ async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل
 
 async function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
     if (!id) return;
-    window.appData = window.appData || {};
-    appData.expenses = Array.isArray(appData.expenses) ? appData.expenses : [];
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    store.expenses = Array.isArray(store.expenses) ? store.expenses : [];
 
-    const targetIndex = appData.expenses.findIndex(
-        e => String(e._id || e.id) === String(id)
+    const targetIndex = store.expenses.findIndex(
+        e => e && String(e._id || e.id) === String(id)
     );
     if (targetIndex === -1) return;
 
     const removedItem = {
-        ...appData.expenses[targetIndex],
-        type: appData.expenses[targetIndex].type || 'expenses'
+        ...store.expenses[targetIndex],
+        type: store.expenses[targetIndex].type || 'expenses'
     };
 
     if (typeof recordSoftDelete === 'function') {
         recordSoftDelete('finance', removedItem, reason);
     }
 
-    appData.expenses.splice(targetIndex, 1);
+    store.expenses.splice(targetIndex, 1);
 
     if (typeof saveData === 'function') {
-        saveData(appData);
+        saveData(store);
     }
 
     if (typeof renderFinancePage === 'function') {
@@ -6401,18 +7253,14 @@ async function deleteExpense(id, reason = 'تم حذف المصروف من سج�
         renderSoftDeleteData();
     }
 
-    if (typeof showNotification === 'function') {
-        showNotification("تم نقل المصروف إلى سجل المحذوفات الناعمة", "success");
-    }
+    notifyCourierFinance("تم نقل المصروف إلى سجل المحذوفات الناعمة", "success");
 
     try {
-        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-            ? API_BASE_URL
-            : 'https://safira-logistic.vercel.app/api';
-        const apiBase = rawBase.replace(/\/+$/, '');
+        const apiBase = resolveCourierFinanceApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
         const targetId = removedItem._id || removedItem.id;
         if (targetId) {
-            await fetch(`${apiBase}/finance?id=${encodeURIComponent(targetId)}&type=expenses`, {
+            await fetch(`${endpoint}?id=${encodeURIComponent(targetId)}&type=expenses`, {
                 method: 'DELETE'
             }).catch(() => null);
         }
@@ -6436,14 +7284,42 @@ function getSoftDeletedFinanceIds() {
         return new Set();
     }
 }
+window.getSoftDeletedFinanceIds = getSoftDeletedFinanceIds;
+
+function getBlockStore() {
+    if (typeof window !== 'undefined' && window.appData) return window.appData;
+    if (typeof appData !== 'undefined' && appData) return appData;
+    return {};
+}
+
+function getBlockApiBase() {
+    const raw = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
+        ? API_BASE_URL
+        : ((typeof window !== 'undefined' && (window.API_URL || window.API_BASE_URL)) || 'https://safira-logistic.vercel.app/api');
+    return String(raw).replace(/\/+$/, '');
+}
+
+function escapeBlockHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function notifyBlock(msg, type = 'info') {
+    if (typeof showNotification === 'function') {
+        showNotification(msg, type);
+    }
+}
 
 // ==========================================
 // 2. دالة حفظ الإيرادات والمصروفات الموحدة بدون Refresh
 // ==========================================
 async function handleSaveTransaction(event) {
-    if (event) event.preventDefault(); // منع إعادة تحميل الصفحة نهائياً
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
 
-    // محاولة جلب الحقول بتسميات مختلفة لضمان العمل مع أي نموذج
     const typeInput = document.getElementById('transactionType') || document.getElementById('incomeType') || document.getElementById('expenseType');
     const amountInput = document.getElementById('transactionAmount') || document.getElementById('incomeAmount') || document.getElementById('expenseAmount');
     const descInput = document.getElementById('transactionDesc') || document.getElementById('incomeDesc') || document.getElementById('expenseDesc') || document.getElementById('expenseNote');
@@ -6455,11 +7331,13 @@ async function handleSaveTransaction(event) {
     const date = dateInput ? dateInput.value : new Date().toISOString().split('T')[0];
 
     if (amount <= 0) {
-        showNotification("يرجى إدخال مبلغ صحيح", "error");
+        notifyBlock("يرجى إدخال مبلغ صحيح", "error");
         return;
     }
 
-    if (!appData.transactions) appData.transactions = [];
+    const store = getBlockStore();
+    window.appData = store;
+    if (!Array.isArray(store.transactions)) store.transactions = [];
 
     const newTx = {
         id: 'TX-' + Date.now(),
@@ -6469,25 +7347,26 @@ async function handleSaveTransaction(event) {
         date
     };
 
-    appData.transactions.unshift(newTx);
+    store.transactions.unshift(newTx);
 
-    // إغلاق كافة النوافذ المنبثقة الخاصة بالإيرادات أو المصروفات فوراً
     ['transactionModal', 'incomeModal', 'expenseModal', 'addIncomeModal', 'addExpenseModal'].forEach(id => {
         const m = document.getElementById(id);
         if (m) m.classList.add('hidden');
     });
 
-    showNotification("تم حفظ المعاملة المالية وتحديث الخزينة بنجاح 🚀", "success");
+    notifyBlock("تم حفظ المعاملة المالية وتحديث الخزينة بنجاح 🚀", "success");
 
-   saveData(appData);
-if (typeof renderFinancePage === 'function') renderFinancePage();
-if (typeof renderOverviewStats === 'function') renderOverviewStats();
-    // إرسال البيانات سحابياً في الخلفية
+    if (typeof saveData === 'function') saveData(store);
+    if (typeof renderFinancePage === 'function') renderFinancePage();
+    if (typeof renderOverviewStats === 'function') renderOverviewStats();
+
     try {
-        await fetch(`${API_BASE_URL}/transactions`, {
+        const apiBase = getBlockApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/transactions` : `${apiBase}/api/transactions`;
+        await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ transactions: appData.transactions })
+            body: JSON.stringify({ transactions: store.transactions })
         });
     } catch (e) {
         console.warn("Background Sync Error:", e);
@@ -6495,15 +7374,14 @@ if (typeof renderOverviewStats === 'function') renderOverviewStats();
 }
 window.handleSaveTransaction = handleSaveTransaction;
 
-
 let isDeletingShipment = false;
 
 async function requestDeleteShipment(shipmentId) {
     if (isDeletingShipment) return;
 
-    let cleanId = shipmentId ? String(shipmentId).replace('#', '').trim() : null;
+    const cleanId = shipmentId ? String(shipmentId).replace('#', '').trim() : null;
     if (!cleanId) {
-        if (typeof showNotification === 'function') showNotification("رقم الشحنة غير متوفر للحذف", "error");
+        notifyBlock("رقم الشحنة غير متوفر للحذف", "error");
         return;
     }
 
@@ -6519,17 +7397,16 @@ async function requestDeleteShipment(shipmentId) {
             || (typeof currentUser !== 'undefined' && (currentUser?.name || currentUser?.username))
             || 'النظام';
         const deletedAtIso = new Date().toISOString();
+        const store = getBlockStore();
 
-        const shipmentObj = (window.appData && Array.isArray(appData.shipments))
-            ? appData.shipments.find(s => String(s.id || s._id || s.code) === cleanId)
+        const shipmentObj = Array.isArray(store.shipments)
+            ? store.shipments.find(s => s && String(s.id || s._id || s.code) === cleanId)
             : null;
 
-        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-            ? API_BASE_URL
-            : 'https://safira-logistic.vercel.app/api';
-        const apiBase = rawBase.replace(/\/+$/, '');
+        const apiBase = getBlockApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
 
-        const res = await fetch(`${apiBase}/shipments?id=${encodeURIComponent(cleanId)}`, {
+        const res = await fetch(`${endpoint}?id=${encodeURIComponent(cleanId)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -6554,45 +7431,39 @@ async function requestDeleteShipment(shipmentId) {
                 recordSoftDelete('shipments', archivePayload, reason, actor);
             }
 
-            if (window.appData && Array.isArray(appData.shipments)) {
-                appData.shipments = appData.shipments.filter(
-                    s => String(s.id || s._id || s.code) !== cleanId
+            if (Array.isArray(store.shipments)) {
+                store.shipments = store.shipments.filter(
+                    s => s && String(s.id || s._id || s.code) !== cleanId
                 );
-                if (typeof saveData === 'function') saveData(appData);
+                if (typeof saveData === 'function') saveData(store);
             }
 
             if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
             if (typeof renderSoftDeleteData === 'function') renderSoftDeleteData();
             if (typeof loadCloudData === 'function') loadCloudData();
 
-            if (typeof showNotification === 'function') {
-                showNotification("تم نقل الشحنة إلى سجل المحذوفات الناعمة بنجاح", "success");
-            }
+            notifyBlock("تم نقل الشحنة إلى سجل المحذوفات الناعمة بنجاح", "success");
         } else {
-            if (typeof showNotification === 'function') {
-                showNotification(d.message || "فشل حذف الشحنة", "error");
-            }
+            notifyBlock(d.message || "فشل حذف الشحنة", "error");
         }
     } catch (e) {
         console.error('Delete shipment error:', e);
-        if (typeof showNotification === 'function') {
-            showNotification("حدث خطأ في الاتصال بالسيرفر", "error");
-        }
+        notifyBlock("حدث خطأ في الاتصال بالسيرفر", "error");
     } finally {
         isDeletingShipment = false;
     }
 }
+window.requestDeleteShipment = requestDeleteShipment;
 
 async function restoreShipment(shipmentId) {
-    let cleanId = String(shipmentId).replace('#', '').trim();
+    const cleanId = String(shipmentId || '').replace('#', '').trim();
+    if (!cleanId) return;
     if (!confirm(`ترجع الشحنة رقم ${cleanId} تاني؟`)) return;
 
-    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? API_BASE_URL
-        : 'https://safira-logistic.vercel.app/api';
-    const apiBase = rawBase.replace(/\/+$/, '');
+    const apiBase = getBlockApiBase();
+    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
 
-    const res = await fetch(`${apiBase}/shipments?id=${encodeURIComponent(cleanId)}`, {
+    const res = await fetch(`${endpoint}?id=${encodeURIComponent(cleanId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isDeleted: false })
@@ -6602,50 +7473,89 @@ async function restoreShipment(shipmentId) {
     if (res.ok && (d.success !== false)) {
         if (typeof loadCloudData === 'function') loadCloudData();
         if (typeof renderSoftDeleteData === 'function') renderSoftDeleteData();
-        if (typeof showNotification === 'function') showNotification('رجعت الشحنة', 'success');
+        notifyBlock('رجعت الشحنة', 'success');
     }
 }
+window.restoreShipment = restoreShipment;
+
 function openWaybillModal(id) {
-    const s = appData.shipments.find(x => (x.id || x._id) === id);
+    const store = getBlockStore();
+    const s = (Array.isArray(store.shipments) ? store.shipments : []).find(x => x && (x.id || x._id) === id);
     if (!s) return;
 
-    document.getElementById('wbId').innerText = "#" + (s.id || s._id);
-    document.getElementById('wbDateTime').innerText = s.date || '-';
-    document.getElementById('wbMerchant').innerText = s.merchant || '-';
-    document.getElementById('wbCustomer').innerText = s.customer || s.recipientName || '-';
-    document.getElementById('wbPhone').innerText = s.phone || '-';
-    document.getElementById('wbCity').innerText = s.city || '-';
-    document.getElementById('wbAddress').innerText = s.address || '-';
-    document.getElementById('wbAmount').innerText = (s.amount || s.cost) + " ج.م";
+    const wbIdEl = document.getElementById('wbId');
+    const wbDateEl = document.getElementById('wbDateTime');
+    const wbMerchantEl = document.getElementById('wbMerchant');
+    const wbCustomerEl = document.getElementById('wbCustomer');
+    const wbPhoneEl = document.getElementById('wbPhone');
+    const wbCityEl = document.getElementById('wbCity');
+    const wbAddressEl = document.getElementById('wbAddress');
+    const wbAmountEl = document.getElementById('wbAmount');
+
+    if (wbIdEl) wbIdEl.innerText = "#" + (s.id || s._id);
+    if (wbDateEl) wbDateEl.innerText = s.date || '-';
+    if (wbMerchantEl) wbMerchantEl.innerText = s.merchant || '-';
+    if (wbCustomerEl) wbCustomerEl.innerText = s.customer || s.recipientName || '-';
+    if (wbPhoneEl) wbPhoneEl.innerText = s.phone || '-';
+    if (wbCityEl) wbCityEl.innerText = s.city || '-';
+    if (wbAddressEl) wbAddressEl.innerText = s.address || '-';
+    if (wbAmountEl) wbAmountEl.innerText = (s.amount ?? s.cost ?? 0) + " ج.م";
 
     document.getElementById('waybillModal')?.classList.remove('hidden');
 }
-function closeWaybillModal() { document.getElementById('waybillModal')?.classList.add('hidden'); }
+window.openWaybillModal = openWaybillModal;
+
+function closeWaybillModal() {
+    document.getElementById('waybillModal')?.classList.add('hidden');
+}
+window.closeWaybillModal = closeWaybillModal;
 
 function openTrackingModal(id) {
-    const s = appData.shipments.find(x => (x.id || x._id) === id);
+    const store = getBlockStore();
+    const s = (Array.isArray(store.shipments) ? store.shipments : []).find(x => x && (x.id || x._id) === id);
     if (!s) return;
 
-    document.getElementById('trackWaybillTitle').innerText = "رقم البوليصة: #" + (s.id || s._id);
-    document.getElementById('trackCustomerInfo').innerText = `العميل: ${s.customer || s.recipientName} | الهاتف: ${s.phone}`;
+    const titleEl = document.getElementById('trackWaybillTitle');
+    const infoEl = document.getElementById('trackCustomerInfo');
+    if (titleEl) titleEl.innerText = "رقم البوليصة: #" + (s.id || s._id);
+    if (infoEl) infoEl.innerText = `العميل: ${s.customer || s.recipientName || '-'} | الهاتف: ${s.phone || '-'}`;
 
     const container = document.getElementById('adminTimelineContainer');
     if (container) {
         container.innerHTML = `
-            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-emerald-100"></span><div class="font-bold text-slate-800">تم تسجيل الأوردر</div><p class="text-[10px] text-slate-500">${s.date || ''}</p></div>
+            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-emerald-100"></span><div class="font-bold text-slate-800">تم تسجيل الأوردر</div><p class="text-[10px] text-slate-500">${escapeBlockHtml(s.date || '')}</p></div>
             <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.warehouseReceived ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-amber-400'}"></span><div class="font-bold text-slate-800">استلام المخزن وتجهيز خط السير</div></div>
-            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.status === 'تم التسليم' ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-blue-500 animate-pulse'}"></span><div class="font-bold text-slate-800">حالة الشحنة الحالية: ${s.status || 'قيد الانتظار'}</div></div>
+            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.status === 'تم التسليم' ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-blue-500 animate-pulse'}"></span><div class="font-bold text-slate-800">حالة الشحنة الحالية: ${escapeBlockHtml(s.status || 'قيد الانتظار')}</div></div>
         `;
     }
     document.getElementById('trackingModal')?.classList.remove('hidden');
 }
-function closeTrackingModal() { document.getElementById('trackingModal')?.classList.add('hidden'); }
+window.openTrackingModal = openTrackingModal;
 
-function openCourierMapModal() { document.getElementById('courierMapModal')?.classList.remove('hidden'); }
-function closeCourierMapModal() { document.getElementById('courierMapModal')?.classList.add('hidden'); }
+function closeTrackingModal() {
+    document.getElementById('trackingModal')?.classList.add('hidden');
+}
+window.closeTrackingModal = closeTrackingModal;
 
-function openAddMerchantModal() { document.getElementById('addMerchantModal')?.classList.remove('hidden'); }
-function closeAddMerchantModal() { document.getElementById('addMerchantModal')?.classList.add('hidden'); }
+function openCourierMapModal() {
+    document.getElementById('courierMapModal')?.classList.remove('hidden');
+}
+window.openCourierMapModal = openCourierMapModal;
+
+function closeCourierMapModal() {
+    document.getElementById('courierMapModal')?.classList.add('hidden');
+}
+window.closeCourierMapModal = closeCourierMapModal;
+
+function openAddMerchantModal() {
+    document.getElementById('addMerchantModal')?.classList.remove('hidden');
+}
+window.openAddMerchantModal = openAddMerchantModal;
+
+function closeAddMerchantModal() {
+    document.getElementById('addMerchantModal')?.classList.add('hidden');
+}
+window.closeAddMerchantModal = closeAddMerchantModal;
 
 function openAddCourierModal() {
     const modal = document.getElementById('addCourierModal');
@@ -6656,93 +7566,75 @@ function openAddCourierModal() {
         modal.style.setProperty('z-index', '999999', 'important');
     }
 }
+window.openAddCourierModal = openAddCourierModal;
+
 function closeAddCourierModal() {
     const modal = document.getElementById('addCourierModal');
-    if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
 }
+window.closeAddCourierModal = closeAddCourierModal;
 
 async function saveSystemSettings(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
     const ownerName = document.getElementById('settingsOwnerName')?.value;
     const ownerPass = document.getElementById('settingsOwnerPass')?.value;
 
     try {
-        const res = await fetch(`${API_BASE_URL}/admin-login`, {
+        const apiBase = getBlockApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/admin-login` : `${apiBase}/api/admin-login`;
+        const res = await fetch(endpoint, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: ownerName, pass: ownerPass })
         });
         if (res.ok) {
-            showNotification("تم حفظ إعدادات النظام سحابياً", "success");
+            notifyBlock("تم حفظ إعدادات النظام سحابياً", "success");
         } else {
-            showNotification("تعذر حفظ الإعدادات", "error");
+            notifyBlock("تعذر حفظ الإعدادات", "error");
         }
     } catch (e) {
-        showNotification("خطأ في الاتصال", "error");
+        notifyBlock("خطأ في الاتصال", "error");
     }
 }
+window.saveSystemSettings = saveSystemSettings;
 
-
-// ربط الدوال بالـ Global Scope للواجهة
-window.openAddCourierModal = openAddCourierModal;
-window.closeAddCourierModal = closeAddCourierModal;
-window.handleSaveCourier = handleSaveCourier;
-window.openExcelModal = openExcelModal;
-window.closeExcelModal = closeExcelModal;
-window.downloadExcelFile = downloadExcelFile;
-window.openAddMerchantModal = openAddMerchantModal;
-window.closeAddMerchantModal = closeAddMerchantModal;
-window.handleMerchantSubmit = handleMerchantSubmit;
-
-// --- الربط السليم لجميع الدوال بالأحرف الحقيقية بدون أخطاء ---
-window.openEditShipmentModal = openEditShipmentModal;
-window.openWaybillModal = openWaybillModal;       
-window.openTrackingModal = openTrackingModal;     
-window.openCourierMapModal = openCourierMapModal; 
-window.requestDeleteShipment = requestDeleteShipment; 
-
-window.closewaybillModal = closeWaybillModal;
-window.closeTrackingModal = closeTrackingModal;
-window.closeCourierMapModal = closeCourierMapModal;
-window.closeEditShipmentModal = closeEditShipmentModal;
-
-
-window.openAddMerchantPricingModal = window.openAddMerchantPricingModal || function() {};
-window.openAddCourierPricingModal = window.openAddCourierPricingModal || function() {};
-window.openAddCairoMerchantPriceModal = window.openAddCairoMerchantPriceModal || function() {};
-window.openAddCairoCourierCommissionModal = window.openAddCairoCourierCommissionModal || function() {};
-
+window.openAddMerchantPricingModal = window.openAddMerchantPricingModal || function () {};
+window.openAddCourierPricingModal = window.openAddCourierPricingModal || function () {};
+window.openAddCairoMerchantPriceModal = window.openAddCairoMerchantPriceModal || function () {};
+window.openAddCairoCourierCommissionModal = window.openAddCairoCourierCommissionModal || function () {};
 
 document.addEventListener("DOMContentLoaded", async () => {
     try {
         if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
-        
-        // التحقق من حالة تسجيل الدخول واستدعاء التحديث السحابي التلقائي //
-        checkLoginState();
-        
-        // إخفاء المودالات الافتراضية لمنع تغطية الشاشة //
+
+        if (typeof checkLoginState === 'function') checkLoginState();
+
         document.getElementById('newOrderModal')?.classList.add('hidden');
         document.getElementById('editShipmentModal')?.classList.add('hidden');
-        
-        // تفعيل القوائم المنسدلة للجار لو وجدت //
+
         if (typeof populateMerchantDropdowns === 'function') {
             populateMerchantDropdowns();
         }
 
-        // 🌟 جلب وعرض الأسعار والعمولات سحابياً فور فتح الصفحة
         if (typeof loadRatesSmartly === 'function') {
             await loadRatesSmartly();
         }
-
-    } catch(e){
+    } catch (e) {
         console.error("DOMContentLoaded error:", e);
     }
 });
 
-let rawUsername = (currentUser && currentUser.username) ? String(currentUser.username).toLowerCase().trim() : 'moamen';
-let role = (currentUser && currentUser.role) ? String(currentUser.role).toLowerCase().trim() : 'owner';
+let rawUsername = (typeof currentUser !== 'undefined' && currentUser && currentUser.username)
+    ? String(currentUser.username).toLowerCase().trim()
+    : 'moamen';
+let role = (typeof currentUser !== 'undefined' && currentUser && currentUser.role)
+    ? String(currentUser.role).toLowerCase().trim()
+    : 'owner';
 
-document.addEventListener("DOMContentLoaded", function() {
+document.addEventListener("DOMContentLoaded", function () {
     if (typeof renderTabs === 'function') {
         renderTabs();
     }
@@ -6776,7 +7668,6 @@ document.addEventListener("click", async function (e) {
         e.stopImmediatePropagation();
     }
 
-    // منع تكرار الحفظ في نفس اللحظة أو أثناء تنفيذ طلب سابق
     if (isSavingFinance || target.dataset.saving === '1') return;
     isSavingFinance = true;
     target.dataset.saving = '1';
@@ -6790,7 +7681,6 @@ document.addEventListener("click", async function (e) {
             data = Object.fromEntries(new FormData(parentForm).entries());
         }
 
-        // قراءة الحقول سواء كانت داخل form أو inputs عادية داخل المودال
         const getVal = (selectors) => {
             for (const sel of selectors) {
                 const el = container.querySelector(sel) || document.querySelector(sel);
@@ -6832,12 +7722,10 @@ document.addEventListener("click", async function (e) {
             createdAt: data.createdAt || new Date().toISOString()
         };
 
-        const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-            ? API_BASE_URL
-            : 'https://safira-logistic.vercel.app/api';
-        const apiBase = rawBase.replace(/\/+$/, '');
+        const apiBase = getBlockApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
 
-        const response = await fetch(`${apiBase}/finance`, {
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -6857,11 +7745,8 @@ document.addEventListener("click", async function (e) {
                 modalOrSection.style.display = 'none';
             }
 
-            if (typeof showNotification === 'function') {
-                showNotification(isExpense ? 'تم حفظ المصروف بنجاح' : 'تم حفظ الإيراد بنجاح', 'success');
-            }
+            notifyBlock(isExpense ? 'تم حفظ المصروف بنجاح' : 'تم حفظ الإيراد بنجاح', 'success');
 
-            // تحديث الجدول والأرصدة فوراً دون إعادة تحميل الصفحة كاملة
             if (typeof renderFinancePage === 'function') {
                 await renderFinancePage();
             }
@@ -6878,11 +7763,9 @@ document.addEventListener("click", async function (e) {
     }
 }, true);
 
-
-
 // الاستماع لأي ضغطة على أزرار التبويبات العلوية ديناميكياً
 document.addEventListener('click', (event) => {
-    const tabButton = event.target.closest('[data-tab]'); // أو بناءً على الكلاس أو الـ attribute المستخدم في التوليد
+    const tabButton = event.target.closest('[data-tab]');
     if (tabButton) {
         const tabId = tabButton.getAttribute('data-tab');
         if (typeof switchTab === 'function') {
@@ -6892,7 +7775,7 @@ document.addEventListener('click', (event) => {
 });
 
 function showLoadingScreen(isLoading) {
-    const loader = document.getElementById('appLoader'); // تأكد من وجود عنصر التحميل المؤقت
+    const loader = document.getElementById('appLoader');
     if (loader) {
         if (isLoading) {
             loader.classList.remove('hidden');
@@ -6901,7 +7784,32 @@ function showLoadingScreen(isLoading) {
         }
     }
 }
+window.showLoadingScreen = showLoadingScreen;
 
+(() => {
+    if (window.__safiraSingleClickGuardInstalled) return;
+    window.__safiraSingleClickGuardInstalled = true;
+
+    const busyElements = new WeakSet();
+    const lastClickByKey = new Map();
+    const DEFAULT_COOLDOWN_MS = 800;
+
+    function getActionTarget(eventTarget) {
+        if (!eventTarget || typeof eventTarget.closest !== 'function') return null;
+        return eventTarget.closest(
+            'button, [role="button"], a[onclick], [data-single-click], [onclick]'
+        );
+    }
+})();
+
+ function escapeRuleHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 (() => {
     if (window.__safiraSingleClickGuardInstalled) return;
@@ -6933,7 +7841,6 @@ function showLoadingScreen(isLoading) {
         }, delay);
     }
 
-    // دالة مساعدة لو حبيت تقفل/تفتح عنصر يدوياً من أي دالة async
     window.runOnce = async function runOnce(keyOrEl, asyncFn, cooldownMs = DEFAULT_COOLDOWN_MS) {
         const isElement = keyOrEl && typeof keyOrEl === 'object' && 'nodeType' in keyOrEl;
         const key = isElement ? getTargetKey(keyOrEl) : String(keyOrEl || 'global_action');
@@ -6960,13 +7867,11 @@ function showLoadingScreen(isLoading) {
     };
 
     document.addEventListener('click', (event) => {
-        // السماح بالنقرات البرمجية (event.isTrusted === false) إن وُجدت
         if (!event.isTrusted) return;
 
         const target = getActionTarget(event.target);
         if (!target) return;
 
-        // استثناء اختياري لأزرار البحث أو التبويب العادية لو أردت عبر إضافة data-allow-rapid="true"
         if (target.dataset && target.dataset.allowRapid === 'true') return;
 
         if (target.disabled || busyElements.has(target)) {
@@ -6998,187 +7903,211 @@ function showLoadingScreen(isLoading) {
         target.style.pointerEvents = 'none';
 
         releaseLock(target, customCooldown);
-    }, true); // true = Capture phase ليسبق أي onclick آخر
+    }, true);
 })();
-
-
 
 window.adminStatusRules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
 
-
 function openStatusRulesModal() {
-  document.getElementById("statusRulesModal")?.classList.remove("hidden");
-  toggleStatusRuleDynamicFields();
-  renderStatusRulesCards();
+    document.getElementById("statusRulesModal")?.classList.remove("hidden");
+    toggleStatusRuleDynamicFields();
+    renderStatusRulesCards();
 }
+window.openStatusRulesModal = openStatusRulesModal;
 
 function closeStatusRulesModal() {
-  document.getElementById("statusRulesModal")?.classList.add("hidden");
+    document.getElementById("statusRulesModal")?.classList.add("hidden");
 }
+window.closeStatusRulesModal = closeStatusRulesModal;
 
 function refreshStatusRulesCardSummary() {
-  const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
-  const badge = document.getElementById("statusRulesCountBadge");
-  const summary = document.getElementById("statusRulesSummaryText");
+    const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
+    const badge = document.getElementById("statusRulesCountBadge");
+    const summary = document.getElementById("statusRulesSummaryText");
 
-  if (badge) {
-    badge.textContent = `${rules.length} قاعدة`;
-  }
+    if (badge) {
+        badge.textContent = `${rules.length} قاعدة`;
+    }
 
-  if (summary) {
-    summary.textContent = rules.length
-      ? `الحالات: ${rules.map((r) => r.statusName).filter(Boolean).join(" • ")}`
-      : "تحكم في التحصيل، عمولة المندوب، شحن التاجر، المخزن، والتوالف لكل حالة";
-  }
+    if (summary) {
+        summary.textContent = rules.length
+            ? `الحالات: ${rules.map((r) => r && r.statusName).filter(Boolean).join(" • ")}`
+            : "تحكم في التحصيل، عمولة المندوب، شحن التاجر، المخزن، والتوالف لكل حالة";
+    }
 }
+window.refreshStatusRulesCardSummary = refreshStatusRulesCardSummary;
 
 function toggleStatusRuleDynamicFields() {
-  const cType = document.getElementById("ruleCollectionType")?.value;
-  document.getElementById("ruleFixedAmountBox")?.classList.toggle("hidden", cType !== "fixed");
-  document.getElementById("rulePercentageBox")?.classList.toggle("hidden", cType !== "percentage");
+    const cType = document.getElementById("ruleCollectionType")?.value;
+    document.getElementById("ruleFixedAmountBox")?.classList.toggle("hidden", cType !== "fixed");
+    document.getElementById("rulePercentageBox")?.classList.toggle("hidden", cType !== "percentage");
 
-  const dTarget = document.getElementById("ruleDamageTarget")?.value;
-  const dAmountType = document.getElementById("ruleDamageAmountType")?.value;
-  document.getElementById("ruleDamageValueBox")?.classList.toggle("hidden", dTarget === "none");
-  document.getElementById("ruleDamageFixedBox")?.classList.toggle(
-    "hidden",
-    dTarget === "none" || dAmountType !== "fixed"
-  );
+    const dTarget = document.getElementById("ruleDamageTarget")?.value;
+    const dAmountType = document.getElementById("ruleDamageAmountType")?.value;
+    document.getElementById("ruleDamageValueBox")?.classList.toggle("hidden", dTarget === "none");
+    document.getElementById("ruleDamageFixedBox")?.classList.toggle(
+        "hidden",
+        dTarget === "none" || dAmountType !== "fixed"
+    );
 }
+window.toggleStatusRuleDynamicFields = toggleStatusRuleDynamicFields;
 
 function resetStatusRuleForm() {
-  const editIndexEl = document.getElementById("ruleEditIndex");
-  if (editIndexEl) editIndexEl.value = "-1";
-  document.getElementById("statusRuleForm")?.reset();
-  const allowSelectEl = document.getElementById("ruleAllowCourierSelect");
-  if (allowSelectEl) allowSelectEl.checked = true;
-  toggleStatusRuleDynamicFields();
+    const editIndexEl = document.getElementById("ruleEditIndex");
+    if (editIndexEl) editIndexEl.value = "-1";
+    document.getElementById("statusRuleForm")?.reset();
+    const allowSelectEl = document.getElementById("ruleAllowCourierSelect");
+    if (allowSelectEl) allowSelectEl.checked = true;
+    toggleStatusRuleDynamicFields();
 }
+window.resetStatusRuleForm = resetStatusRuleForm;
 
 function saveStatusRuleFromForm(e) {
-  if (e && typeof e.preventDefault === "function") e.preventDefault();
+    if (e && typeof e.preventDefault === "function") e.preventDefault();
 
-  const idx = Number(document.getElementById("ruleEditIndex")?.value ?? -1);
-  const statusName = String(document.getElementById("ruleStatusName")?.value || "").trim();
-  if (!statusName) return;
+    const idx = Number(document.getElementById("ruleEditIndex")?.value ?? -1);
+    const statusName = String(document.getElementById("ruleStatusName")?.value || "").trim();
+    if (!statusName) return;
 
-  const pctRaw = Number(document.getElementById("ruleCollectionPercentage")?.value || 0);
-  const clampedPct = Math.min(100, Math.max(1, pctRaw || 1));
+    const pctRaw = Number(document.getElementById("ruleCollectionPercentage")?.value || 0);
+    const clampedPct = Math.min(100, Math.max(1, pctRaw || 1));
 
-  const ruleObj = {
-    statusName,
-    allowCourierSelect: Boolean(document.getElementById("ruleAllowCourierSelect")?.checked ?? true),
-    enabled: true,
-    collectionType: document.getElementById("ruleCollectionType")?.value || "zero",
-    collectionFixedAmount: Number(document.getElementById("ruleCollectionFixedAmount")?.value || 0),
-    collectionPercentage: clampedPct,
-    collectionBasis: document.getElementById("ruleCollectionBasis")?.value || "order",
-    courierCommissionType: document.getElementById("ruleCourierCommissionType")?.value || "zero",
-    merchantShippingType: document.getElementById("ruleMerchantShippingType")?.value || "none",
-    warehouseAction: document.getElementById("ruleWarehouseAction")?.value || "none",
-    damageTarget: document.getElementById("ruleDamageTarget")?.value || "none",
-    damageAmountType: document.getElementById("ruleDamageAmountType")?.value || "order_amount",
-    damageFixedAmount: Number(document.getElementById("ruleDamageFixedAmount")?.value || 0)
-  };
+    const ruleObj = {
+        statusName,
+        allowCourierSelect: Boolean(document.getElementById("ruleAllowCourierSelect")?.checked ?? true),
+        enabled: true,
+        collectionType: document.getElementById("ruleCollectionType")?.value || "zero",
+        collectionFixedAmount: Number(document.getElementById("ruleCollectionFixedAmount")?.value || 0),
+        collectionPercentage: clampedPct,
+        collectionBasis: document.getElementById("ruleCollectionBasis")?.value || "order",
+        courierCommissionType: document.getElementById("ruleCourierCommissionType")?.value || "zero",
+        merchantShippingType: document.getElementById("ruleMerchantShippingType")?.value || "none",
+        warehouseAction: document.getElementById("ruleWarehouseAction")?.value || "none",
+        damageTarget: document.getElementById("ruleDamageTarget")?.value || "none",
+        damageAmountType: document.getElementById("ruleDamageAmountType")?.value || "order_amount",
+        damageFixedAmount: Number(document.getElementById("ruleDamageFixedAmount")?.value || 0)
+    };
 
-  if (idx >= 0 && window.adminStatusRules[idx]) {
-    window.adminStatusRules[idx] = ruleObj;
-  } else {
-    window.adminStatusRules.push(ruleObj);
-  }
+    if (idx >= 0 && window.adminStatusRules[idx]) {
+        window.adminStatusRules[idx] = ruleObj;
+    } else {
+        window.adminStatusRules.push(ruleObj);
+    }
 
-  renderStatusRulesCards();
-  persistStatusRulesToCloud(window.adminStatusRules);
-  resetStatusRuleForm();
+    renderStatusRulesCards();
+    persistStatusRulesToCloud(window.adminStatusRules);
+    resetStatusRuleForm();
 }
+window.saveStatusRuleFromForm = saveStatusRuleFromForm;
 
 function editStatusRule(idx) {
-  const r = window.adminStatusRules[idx];
-  if (!r) return;
+    const r = window.adminStatusRules[idx];
+    if (!r) return;
 
-  openStatusRulesModal();
+    openStatusRulesModal();
 
-  document.getElementById("ruleEditIndex").value = String(idx);
-  document.getElementById("ruleStatusName").value = r.statusName || "";
-  document.getElementById("ruleAllowCourierSelect").checked = r.allowCourierSelect !== false;
-  document.getElementById("ruleCollectionType").value = r.collectionType || "zero";
-  document.getElementById("ruleCollectionFixedAmount").value = r.collectionFixedAmount ?? 0;
-  document.getElementById("ruleCollectionPercentage").value = r.collectionPercentage ?? 10;
-  document.getElementById("ruleCollectionBasis").value = r.collectionBasis || "order";
-  document.getElementById("ruleCourierCommissionType").value = r.courierCommissionType || "zero";
-  document.getElementById("ruleMerchantShippingType").value = r.merchantShippingType || "none";
-  document.getElementById("ruleWarehouseAction").value = r.warehouseAction || "none";
-  document.getElementById("ruleDamageTarget").value = r.damageTarget || "none";
-  document.getElementById("ruleDamageAmountType").value = r.damageAmountType || "order_amount";
-  document.getElementById("ruleDamageFixedAmount").value = r.damageFixedAmount ?? 0;
+    const editIndexEl = document.getElementById("ruleEditIndex");
+    const statusNameEl = document.getElementById("ruleStatusName");
+    const allowSelectEl = document.getElementById("ruleAllowCourierSelect");
+    const collTypeEl = document.getElementById("ruleCollectionType");
+    const collFixedEl = document.getElementById("ruleCollectionFixedAmount");
+    const collPctEl = document.getElementById("ruleCollectionPercentage");
+    const collBasisEl = document.getElementById("ruleCollectionBasis");
+    const commTypeEl = document.getElementById("ruleCourierCommissionType");
+    const merchShipEl = document.getElementById("ruleMerchantShippingType");
+    const whActionEl = document.getElementById("ruleWarehouseAction");
+    const dmgTargetEl = document.getElementById("ruleDamageTarget");
+    const dmgAmtTypeEl = document.getElementById("ruleDamageAmountType");
+    const dmgFixedEl = document.getElementById("ruleDamageFixedAmount");
 
-  toggleStatusRuleDynamicFields();
+    if (editIndexEl) editIndexEl.value = String(idx);
+    if (statusNameEl) statusNameEl.value = r.statusName || "";
+    if (allowSelectEl) allowSelectEl.checked = r.allowCourierSelect !== false;
+    if (collTypeEl) collTypeEl.value = r.collectionType || "zero";
+    if (collFixedEl) collFixedEl.value = r.collectionFixedAmount ?? 0;
+    if (collPctEl) collPctEl.value = r.collectionPercentage ?? 10;
+    if (collBasisEl) collBasisEl.value = r.collectionBasis || "order";
+    if (commTypeEl) commTypeEl.value = r.courierCommissionType || "zero";
+    if (merchShipEl) merchShipEl.value = r.merchantShippingType || "none";
+    if (whActionEl) whActionEl.value = r.warehouseAction || "none";
+    if (dmgTargetEl) dmgTargetEl.value = r.damageTarget || "none";
+    if (dmgAmtTypeEl) dmgAmtTypeEl.value = r.damageAmountType || "order_amount";
+    if (dmgFixedEl) dmgFixedEl.value = r.damageFixedAmount ?? 0;
+
+    toggleStatusRuleDynamicFields();
 }
+window.editStatusRule = editStatusRule;
 
 function deleteStatusRule(idx) {
-  if (!Array.isArray(window.adminStatusRules) || !window.adminStatusRules[idx]) return;
-  window.adminStatusRules.splice(idx, 1);
-  renderStatusRulesCards();
-  persistStatusRulesToCloud(window.adminStatusRules);
+    if (!Array.isArray(window.adminStatusRules) || !window.adminStatusRules[idx]) return;
+    window.adminStatusRules.splice(idx, 1);
+    renderStatusRulesCards();
+    persistStatusRulesToCloud(window.adminStatusRules);
 }
+window.deleteStatusRule = deleteStatusRule;
 
 function formatCollectionLabel(r) {
-  if (r.collectionType === "order_amount") return "مبلغ الأوردر";
-  if (r.collectionType === "shipping_table") return "حسب جدول الشحن";
-  if (r.collectionType === "fixed") return `ثابت (${r.collectionFixedAmount || 0} ج.م)`;
-  if (r.collectionType === "percentage") {
-    const basisTxt = r.collectionBasis === "shipping" ? "الشحن" : "الأوردر";
-    return `${r.collectionPercentage || 1}% من ${basisTxt}`;
-  }
-  return "0 تحصيل";
+    if (!r) return "0 تحصيل";
+    if (r.collectionType === "order_amount") return "مبلغ الأوردر";
+    if (r.collectionType === "shipping_table") return "حسب جدول الشحن";
+    if (r.collectionType === "fixed") return `ثابت (${r.collectionFixedAmount || 0} ج.م)`;
+    if (r.collectionType === "percentage") {
+        const basisTxt = r.collectionBasis === "shipping" ? "الشحن" : "الأوردر";
+        return `${r.collectionPercentage || 1}% من ${basisTxt}`;
+    }
+    return "0 تحصيل";
 }
 
 function formatDamageLabel(r) {
-  if (!r.damageTarget || r.damageTarget === "none") return "بدون توالف";
-  const who =
-    r.damageTarget === "courier" ? "المندوب" : r.damageTarget === "merchant" ? "التاجر" : "الشركة";
-  const valTxt =
-    r.damageAmountType === "fixed" ? `${r.damageFixedAmount || 0} ج.م` : "قيمة الأوردر";
-  return `${who} (${valTxt})`;
+    if (!r || !r.damageTarget || r.damageTarget === "none") return "بدون توالف";
+    const who =
+        r.damageTarget === "courier" ? "المندوب" : r.damageTarget === "merchant" ? "التاجر" : "الشركة";
+    const valTxt =
+        r.damageAmountType === "fixed" ? `${r.damageFixedAmount || 0} ج.م` : "قيمة الأوردر";
+    return `${who} (${valTxt})`;
 }
 
 function renderStatusRulesCards() {
-  const container = document.getElementById("statusRulesCardsList");
-  const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
+    const container = document.getElementById("statusRulesCardsList");
+    const rules = Array.isArray(window.adminStatusRules) ? window.adminStatusRules : [];
 
-  refreshStatusRulesCardSummary();
+    refreshStatusRulesCardSummary();
 
-  if (!container) return;
+    if (!container) return;
 
-  if (!rules.length) {
-    container.innerHTML = `
+    if (!rules.length) {
+        container.innerHTML = `
       <div class="col-span-full p-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
         لا توجد قواعد مضافة بعد — أضف أول قاعدة من النموذج بالأعلى
       </div>
     `;
-    return;
-  }
+        return;
+    }
 
-  container.innerHTML = rules
-    .map((r, i) => {
-      const collectionText = formatCollectionLabel(r);
-      const damageText = formatDamageLabel(r);
-      const commissionText =
-        r.courierCommissionType === "table" ? "حسب جدول العمولات" : "0 عمولة";
-      const merchantShippingText =
-        r.merchantShippingType === "full" ? "خصم الشحن على التاجر" : "إعفاء (0)";
-      const warehouseText =
-        r.warehouseAction === "return_to_warehouse" ? "مرتجع للمخزن" : "بدون حركة مخزن";
-      const courierVisBadge =
-        r.allowCourierSelect === false
-          ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">مخفية عن المندوب</span>`
-          : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">تظهر للمندوب</span>`;
+    container.innerHTML = rules
+        .map((r, i) => {
+            if (!r) return "";
+            const collectionText = escapeRuleHtml(formatCollectionLabel(r));
+            const damageText = escapeRuleHtml(formatDamageLabel(r));
+            const commissionText = escapeRuleHtml(
+                r.courierCommissionType === "table" ? "حسب جدول العمولات" : "0 عمولة"
+            );
+            const merchantShippingText = escapeRuleHtml(
+                r.merchantShippingType === "full" ? "خصم الشحن على التاجر" : "إعفاء (0)"
+            );
+            const warehouseText = escapeRuleHtml(
+                r.warehouseAction === "return_to_warehouse" ? "مرتجع للمخزن" : "بدون حركة مخزن"
+            );
+            const courierVisBadge =
+                r.allowCourierSelect === false
+                    ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">مخفية عن المندوب</span>`
+                    : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">تظهر للمندوب</span>`;
 
-      return `
+            return `
         <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-sm font-black text-slate-900">${r.statusName || "حالة بدون اسم"}</span>
+              <span class="text-sm font-black text-slate-900">${escapeRuleHtml(r.statusName || "حالة بدون اسم")}</span>
               ${courierVisBadge}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -7202,561 +8131,482 @@ function renderStatusRulesCards() {
           </div>
         </div>
       `;
-    })
-    .join("");
+        })
+        .join("");
 }
+window.renderStatusRulesCards = renderStatusRulesCards;
+
 async function persistStatusRulesToCloud(rules) {
-  const safeRules = Array.isArray(rules) ? rules : [];
-  window.appData = Object.assign({}, window.appData || {}, { statusRules: safeRules });
-  window.adminStatusRules = safeRules;
+    const safeRules = Array.isArray(rules) ? rules : [];
+    window.appData = Object.assign({}, window.appData || {}, { statusRules: safeRules });
+    window.adminStatusRules = safeRules;
 
-  try {
-    localStorage.setItem("safira_status_rules", JSON.stringify(safeRules));
-  } catch (e) {}
+    try {
+        localStorage.setItem("safira_status_rules", JSON.stringify(safeRules));
+    } catch (e) {}
 
-  try {
-    const cachedLocal = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
-    localStorage.setItem("app_shipping_data", JSON.stringify({
-      ...cachedLocal,
-      ...window.appData,
-      statusRules: safeRules
-    }));
-  } catch (e) {}
+    try {
+        const cachedLocal = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
+        localStorage.setItem("app_shipping_data", JSON.stringify({
+            ...cachedLocal,
+            ...window.appData,
+            statusRules: safeRules
+        }));
+    } catch (e) {}
 
-  try {
-    const apiBase = typeof API_BASE_URL !== "undefined"
-      ? String(API_BASE_URL).replace(/\/+$/, "")
-      : (window.API_BASE || window.BACKEND_URL || "/api");
-    const cleanBase = String(apiBase).replace(/\/+$/, "");
-    const endpoint = cleanBase.endsWith("/api") ? `${cleanBase}/rates` : `${cleanBase}/api/rates`;
+    try {
+        const apiBase = typeof API_BASE_URL !== "undefined"
+            ? String(API_BASE_URL).replace(/\/+$/, "")
+            : (window.API_BASE || window.BACKEND_URL || "/api");
+        const cleanBase = String(apiBase).replace(/\/+$/, "");
+        const endpoint = cleanBase.endsWith("/api") ? `${cleanBase}/rates` : `${cleanBase}/api/rates`;
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        statusRules: safeRules,
-        allowEmptyStatusRules: safeRules.length === 0
-      })
-    });
+        const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                statusRules: safeRules,
+                allowEmptyStatusRules: safeRules.length === 0
+            })
+        });
 
-    if (!res.ok) {
-      console.warn("تعذر حفظ قواعد الحالات سحابياً - حالة الاستجابة:", res.status);
+        if (!res.ok) {
+            console.warn("تعذر حفظ قواعد الحالات سحابياً - حالة الاستجابة:", res.status);
+        }
+    } catch (err) {
+        console.warn("تعذر حفظ قواعد الحالات سحابياً:", err);
     }
-  } catch (err) {
-    console.warn("تعذر حفظ قواعد الحالات سحابياً:", err);
-  }
 }
+window.persistStatusRulesToCloud = persistStatusRulesToCloud;
 
 function loadSavedStatusRules() {
-  try {
-    let resolvedRules = null;
+    try {
+        let resolvedRules = null;
 
-    if (Array.isArray(window.appData?.statusRules) && window.appData.statusRules.length > 0) {
-      resolvedRules = window.appData.statusRules;
-    } else {
-      const saved = JSON.parse(localStorage.getItem("safira_status_rules") || "null");
-      if (Array.isArray(saved) && saved.length > 0) {
-        resolvedRules = saved;
-      } else {
-        const cachedApp = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
-        if (Array.isArray(cachedApp.statusRules) && cachedApp.statusRules.length > 0) {
-          resolvedRules = cachedApp.statusRules;
+        if (Array.isArray(window.appData?.statusRules) && window.appData.statusRules.length > 0) {
+            resolvedRules = window.appData.statusRules;
+        } else {
+            const saved = JSON.parse(localStorage.getItem("safira_status_rules") || "null");
+            if (Array.isArray(saved) && saved.length > 0) {
+                resolvedRules = saved;
+            } else {
+                const cachedApp = JSON.parse(localStorage.getItem("app_shipping_data") || "{}") || {};
+                if (Array.isArray(cachedApp.statusRules) && cachedApp.statusRules.length > 0) {
+                    resolvedRules = cachedApp.statusRules;
+                }
+            }
         }
-      }
+
+        if (Array.isArray(resolvedRules)) {
+            window.adminStatusRules = resolvedRules;
+            window.appData = Object.assign({}, window.appData || {}, { statusRules: resolvedRules });
+        }
+    } catch (err) {
+        console.warn("تعذر قراءة قواعد الحالات المحفوظة:", err);
     }
 
-    if (Array.isArray(resolvedRules)) {
-      window.adminStatusRules = resolvedRules;
-      window.appData = Object.assign({}, window.appData || {}, { statusRules: resolvedRules });
+    if (typeof refreshStatusRulesCardSummary === "function") {
+        refreshStatusRulesCardSummary();
     }
-  } catch (err) {
-    console.warn("تعذر قراءة قواعد الحالات المحفوظة:", err);
-  }
-
-  if (typeof refreshStatusRulesCardSummary === "function") {
-    refreshStatusRulesCardSummary();
-  }
-  if (typeof renderStatusRulesCards === "function") {
-    renderStatusRulesCards();
-  }
+    if (typeof renderStatusRulesCards === "function") {
+        renderStatusRulesCards();
+    }
 }
-
-
+window.loadSavedStatusRules = loadSavedStatusRules;
 
 (function attachGlobalAppSyncAndRenderEngine() {
-  if (window.__safiraGlobalSyncEngineInstalled) return;
-  window.__safiraGlobalSyncEngineInstalled = true;
+    if (window.__safiraGlobalSyncEngineInstalled) return;
+    window.__safiraGlobalSyncEngineInstalled = true;
 
-  let isRenderingAll = false;
-  let pendingRenderTimer = null;
-  let queuedAfterRender = false;
+    let isRenderingAll = false;
+    let pendingRenderTimer = null;
+    let queuedAfterRender = false;
 
-  // كل دوال العرض والواجهة المستخرجة من script.js (تُنفّذ بأمان حسب وجودها وحالة التبويب/العناصر)
-  const GLOBAL_REFRESH_CANDIDATES = [
-    // التبويبات والصلاحيات والنظرة العامة
-    "renderTabs",
-    "renderStaffUsersTable",
-    "renderOverviewStats",
-    "renderChart",
+    const GLOBAL_REFRESH_CANDIDATES = [
+        "renderTabs",
+        "renderStaffUsersTable",
+        "renderOverviewStats",
+        "renderChart",
+        "renderShipmentsTable",
+        "renderLogisticDistributionTable",
+        "renderWarehouseTables",
+        "renderPendingApproval",
+        "renderWarehouseReturnsTable",
+        "renderWarehouseReturns",
+        "updateSelectionStats",
+        "updateSelectedWarehouseTotals",
+        "renderReturnAnalyticsUI",
+        "updateReturnSummary",
+        "renderMerchantsSection",
+        "loadMerchantsTable",
+        "renderCouriersSection",
+        "loadCouriersTable",
+        "renderCustomersList",
+        "renderCourierFinancialTables",
+        "renderFinancePage",
+        "refreshStatusRulesCardSummary",
+        "renderStatusRulesCards",
+        "renderSoftDeleteData"
+    ];
 
-    // الشحنات والتوزيع والمخزن والمرتجعات
-    "renderShipmentsTable",
-    "renderLogisticDistributionTable",
-    "renderWarehouseTables",
-    "renderPendingApproval",
-    "renderWarehouseReturnsTable",
-    "renderWarehouseReturns",
-    "updateSelectionStats",
-    "updateSelectedWarehouseTotals",
-    "renderReturnAnalyticsUI",
-    "updateReturnSummary",
-
-    // التجار والمناديب والعملاء
-    "renderMerchantsSection",
-    "loadMerchantsTable",
-    "renderCouriersSection",
-    "loadCouriersTable",
-    "renderCustomersList",
-
-    // المالية والخزينة وقواعد الحالات والأرشيف
-    "renderCourierFinancialTables",
-    "renderFinancePage",
-    "refreshStatusRulesCardSummary",
-    "renderStatusRulesCards",
-    "renderSoftDeleteData"
-  ];
-
-  // دوال تحتاج تمرير اسم الحاوية أو معاملات افتراضية عند الاستدعاء العام
-  function runSpecialUIHelpers() {
-    if (typeof window.filterShipmentsTable === "function") {
-      try {
-        // يُنفّذ فقط إذا كان هناك نص بحث أو تاريخ مفلتر نشط
-        const hasSearch = Boolean(document.getElementById("shipmentSearchInput")?.value?.trim());
-        const hasFrom = Boolean(document.getElementById("filterDateFrom")?.value);
-        const hasTo = Boolean(document.getElementById("filterDateTo")?.value);
-        if (hasSearch || hasFrom || hasTo) {
-          window.filterShipmentsTable();
-        }
-      } catch (err) {
-        console.warn("[GlobalSync] Skipped filterShipmentsTable:", err?.message || err);
-      }
-    }
-
-    if (typeof window.filterWarehouseShipments === "function") {
-      try {
-        const hasWhSearch = Boolean(document.getElementById("warehouseSearchInput")?.value?.trim());
-        if (hasWhSearch) {
-          window.filterWarehouseShipments();
-        }
-      } catch (err) {
-        console.warn("[GlobalSync] Skipped filterWarehouseShipments:", err?.message || err);
-      }
-    }
-
-    if (typeof window.filterSelectedMerchantData === "function" && window.currentSelectedMerchantId) {
-      try {
-        window.filterSelectedMerchantData();
-      } catch (err) {
-        console.warn("[GlobalSync] Skipped filterSelectedMerchantData:", err?.message || err);
-      }
-    }
-
-    if (typeof window.filterSelectedCourierData === "function" && window.currentSelectedCourierId) {
-      try {
-        window.filterSelectedCourierData();
-      } catch (err) {
-        console.warn("[GlobalSync] Skipped filterSelectedCourierData:", err?.message || err);
-      }
-    }
-
-    if (typeof window.renderReturnAnalyticsUI === "function") {
-      try {
-        const analyticsContainer = document.getElementById("returnAnalyticsContainer") || document.getElementById("returnAnalyticsUI");
-        if (analyticsContainer) {
-          window.renderReturnAnalyticsUI(analyticsContainer.id);
-        }
-      } catch (err) {
-        console.warn("[GlobalSync] Skipped renderReturnAnalyticsUI:", err?.message || err);
-      }
-    }
-  }
-
-  function executeGlobalUIUpdate() {
-    if (isRenderingAll) {
-      queuedAfterRender = true;
-      return;
-    }
-    isRenderingAll = true;
-    queuedAfterRender = false;
-
-    const runBatch = () => {
-      try {
-        const executed = new Set();
-
-        for (const fnName of GLOBAL_REFRESH_CANDIDATES) {
-          const fn = window[fnName];
-          if (typeof fn === "function" && !fn.__isGlobalSyncWrapper && !executed.has(fnName)) {
-            executed.add(fnName);
+    function runSpecialUIHelpers() {
+        if (typeof window.filterShipmentsTable === "function") {
             try {
-              fn();
+                const hasSearch = Boolean(document.getElementById("shipmentSearchInput")?.value?.trim());
+                const hasFrom = Boolean(document.getElementById("filterDateFrom")?.value);
+                const hasTo = Boolean(document.getElementById("filterDateTo")?.value);
+                if (hasSearch || hasFrom || hasTo) {
+                    window.filterShipmentsTable();
+                }
             } catch (err) {
-              console.warn(`[GlobalSync] Skipped error in ${fnName}:`, err?.message || err);
+                console.warn("[GlobalSync] Skipped filterShipmentsTable:", err?.message || err);
             }
-          }
         }
 
-        runSpecialUIHelpers();
-      } finally {
-        isRenderingAll = false;
-        if (queuedAfterRender) {
-          queuedAfterRender = false;
-          scheduleGlobalUIUpdate(80);
+        if (typeof window.filterWarehouseShipments === "function") {
+            try {
+                const hasWhSearch = Boolean(document.getElementById("warehouseSearchInput")?.value?.trim());
+                if (hasWhSearch) {
+                    window.filterWarehouseShipments();
+                }
+            } catch (err) {
+                console.warn("[GlobalSync] Skipped filterWarehouseShipments:", err?.message || err);
+            }
         }
-      }
-    };
 
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(runBatch);
-    } else {
-      runBatch();
+        if (typeof window.filterSelectedMerchantData === "function" && window.currentSelectedMerchantId) {
+            try {
+                window.filterSelectedMerchantData();
+            } catch (err) {
+                console.warn("[GlobalSync] Skipped filterSelectedMerchantData:", err?.message || err);
+            }
+        }
+
+        if (typeof window.filterSelectedCourierData === "function" && window.currentSelectedCourierId) {
+            try {
+                window.filterSelectedCourierData();
+            } catch (err) {
+                console.warn("[GlobalSync] Skipped filterSelectedCourierData:", err?.message || err);
+            }
+        }
+
+        if (typeof window.renderReturnAnalyticsUI === "function") {
+            try {
+                const analyticsContainer = document.getElementById("returnAnalyticsContainer") || document.getElementById("returnAnalyticsUI");
+                if (analyticsContainer) {
+                    window.renderReturnAnalyticsUI(analyticsContainer.id);
+                }
+            } catch (err) {
+                console.warn("[GlobalSync] Skipped renderReturnAnalyticsUI:", err?.message || err);
+            }
+        }
     }
-  }
 
+    function executeGlobalUIUpdate() {
+        if (isRenderingAll) {
+            queuedAfterRender = true;
+            return;
+        }
+        isRenderingAll = true;
+        queuedAfterRender = false;
+
+        const runBatch = () => {
+            try {
+                const executed = new Set();
+
+                for (const fnName of GLOBAL_REFRESH_CANDIDATES) {
+                    const fn = window[fnName];
+                    if (typeof fn === "function" && !fn.__isGlobalSyncWrapper && !executed.has(fnName)) {
+                        executed.add(fnName);
+                        try {
+                            fn();
+                        } catch (err) {
+                            console.warn(`[GlobalSync] Skipped error in ${fnName}:`, err?.message || err);
+                        }
+                    }
+                }
+
+                runSpecialUIHelpers();
+            } finally {
+                isRenderingAll = false;
+                if (queuedAfterRender) {
+                    queuedAfterRender = false;
+                    scheduleGlobalUIUpdate(80);
+                }
+            }
+        };
+
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(runBatch);
+        } else {
+            runBatch();
+        }
+    }
 
     // ==========================================
-// 1. أدوات الـ API والحسابات والحفظ الآمن
-// ==========================================
-function toSafeNumber(value, fallback = 0) {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : fallback;
-    }
-    if (typeof value === 'string') {
-        const normalized = value
-            .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632))
-            .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776))
-            .replace(/[^\d.-]/g, '');
-        if (!normalized || normalized === '-' || normalized === '.') return fallback;
-        const parsed = Number(normalized);
-        return Number.isFinite(parsed) ? parsed : fallback;
-    }
-    return fallback;
-}
-
-function getResolvedApiBaseUrl() {
-    const rawBase =
-        (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) ||
-        (typeof window !== 'undefined' && window.API_BASE_URL) ||
-        '';
-    const cleaned = String(rawBase).trim().replace(/\/+$/, '');
-    if (cleaned) return cleaned;
-    if (typeof window !== 'undefined' && window.location && window.location.origin) {
-        return String(window.location.origin).replace(/\/+$/, '');
-    }
-    return '';
-}
-
-function buildApiUrl(endpoint) {
-    const rawEndpoint = String(endpoint || '').trim();
-    if (!rawEndpoint) return getResolvedApiBaseUrl();
-    if (/^https?:\/\//i.test(rawEndpoint)) {
-        return rawEndpoint;
-    }
-
-    const base = getResolvedApiBaseUrl();
-    const path = rawEndpoint.startsWith('/') ? rawEndpoint : `/${rawEndpoint}`;
-
-    // إذا كان base ينتهي بـ /api والمسار يبدأ بـ /api، نزيل التكرار
-    if (base.endsWith('/api') && path.startsWith('/api/')) {
-        return `${base}${path.slice(4)}`;
-    }
-    return `${base}${path}`;
-}
-
-async function apiFetchJson(endpoint, options = {}) {
-    const url = buildApiUrl(endpoint);
-    const mergedOptions = {
-        ...options,
-        headers: {
-            'Content-Type': 'application/json',
-            ...(options.headers || {})
+    // 1. أدوات الـ API والحسابات والحفظ الآمن
+    // ==========================================
+    function toSafeNumber(value, fallback = 0) {
+        if (typeof value === 'number') {
+            return Number.isFinite(value) ? value : fallback;
         }
-    };
-
-    const res = await fetch(url, mergedOptions);
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-        const text = await res.text().catch(() => '');
-        throw new Error(text || `استجابة غير JSON من ${url}`);
-    }
-
-    const data = await res.json();
-    if (!res.ok) {
-        const errMsg = (data && (data.message || data.error)) || `فشل الطلب (${res.status})`;
-        const error = new Error(errMsg);
-        error.status = res.status;
-        error.data = data;
-        throw error;
-    }
-    return data;
-}
-
-/**
- * يدمج مصفوفة قادمة من السيرفر بأمان دون تصفير البيانات الحالية عند فشل السيرفر
- * @param {Array|null|undefined} serverItems
- * @param {Array} currentItems
- * @param {Object} opts { allowEmptyServerArray: boolean }
- */
-function mergeCloudArraySafely(serverItems, currentItems = [], opts = {}) {
-    const safeCurrent = Array.isArray(currentItems) ? currentItems : [];
-    const allowEmpty = Boolean(opts.allowEmptyServerArray);
-
-    if (!Array.isArray(serverItems)) {
-        return safeCurrent;
-    }
-    if (serverItems.length === 0 && !allowEmpty && safeCurrent.length > 0) {
-        return safeCurrent;
-    }
-
-    const getKey = (item) => {
-        if (!item || typeof item !== 'object') return null;
-        return item.id ?? item._id ?? item.code ?? item.trackingNumber ?? null;
-    };
-
-    const serverMap = new Map();
-    const withoutKey = [];
-
-    serverItems.forEach(item => {
-        if (!item || typeof item !== 'object') return;
-        const key = getKey(item);
-        if (key !== null && key !== undefined && String(key) !== '') {
-            serverMap.set(String(key), item);
-        } else {
-            withoutKey.push(item);
+        if (typeof value === 'string') {
+            const normalized = value
+                .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632))
+                .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776))
+                .replace(/[^\d.-]/g, '');
+            if (!normalized || normalized === '-' || normalized === '.') return fallback;
+            const parsed = Number(normalized);
+            return Number.isFinite(parsed) ? parsed : fallback;
         }
-    });
+        return fallback;
+    }
 
-    // نبدأ بالعناصر الموجودة محلياً لتحديث المطابق منها والاحتفاظ بالعناصر المحلية غير المزامنة
-    const result = [];
-    const seenKeys = new Set();
+    function getResolvedApiBaseUrl() {
+        const rawBase =
+            (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) ||
+            (typeof window !== 'undefined' && window.API_BASE_URL) ||
+            '';
+        const cleaned = String(rawBase).trim().replace(/\/+$/, '');
+        if (cleaned) return cleaned;
+        if (typeof window !== 'undefined' && window.location && window.location.origin) {
+            return String(window.location.origin).replace(/\/+$/, '');
+        }
+        return '';
+    }
 
-    safeCurrent.forEach(localItem => {
-        if (!localItem || typeof localItem !== 'object') return;
-        const key = getKey(localItem);
-        if (key !== null && key !== undefined && String(key) !== '') {
-            const keyStr = String(key);
-            seenKeys.add(keyStr);
-            if (serverMap.has(keyStr)) {
-                result.push({ ...localItem, ...serverMap.get(keyStr) });
+    function buildApiUrl(endpoint) {
+        const rawEndpoint = String(endpoint || '').trim();
+        if (!rawEndpoint) return getResolvedApiBaseUrl();
+        if (/^https?:\/\//i.test(rawEndpoint)) {
+            return rawEndpoint;
+        }
+
+        const base = getResolvedApiBaseUrl();
+        const path = rawEndpoint.startsWith('/') ? rawEndpoint : `/${rawEndpoint}`;
+
+        if (base.endsWith('/api') && path.startsWith('/api/')) {
+            return `${base}${path.slice(4)}`;
+        }
+        return `${base}${path}`;
+    }
+
+    async function apiFetchJson(endpoint, options = {}) {
+        const url = buildApiUrl(endpoint);
+        const mergedOptions = {
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...(options.headers || {})
+            }
+        };
+
+        const res = await fetch(url, mergedOptions);
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+            const text = await res.text().catch(() => '');
+            throw new Error(text || `استجابة غير JSON من ${url}`);
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+            const errMsg = (data && (data.message || data.error)) || `فشل الطلب (${res.status})`;
+            const error = new Error(errMsg);
+            error.status = res.status;
+            error.data = data;
+            throw error;
+        }
+        return data;
+    }
+
+    function mergeCloudArraySafely(serverItems, currentItems = [], opts = {}) {
+        const safeCurrent = Array.isArray(currentItems) ? currentItems : [];
+        const allowEmpty = Boolean(opts.allowEmptyServerArray);
+
+        if (!Array.isArray(serverItems)) {
+            return safeCurrent;
+        }
+        if (serverItems.length === 0 && !allowEmpty && safeCurrent.length > 0) {
+            return safeCurrent;
+        }
+
+        const getKey = (item) => {
+            if (!item || typeof item !== 'object') return null;
+            return item.id ?? item._id ?? item.code ?? item.trackingNumber ?? null;
+        };
+
+        const serverMap = new Map();
+        const withoutKey = [];
+
+        serverItems.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            const key = getKey(item);
+            if (key !== null && key !== undefined && String(key) !== '') {
+                serverMap.set(String(key), item);
+            } else {
+                withoutKey.push(item);
+            }
+        });
+
+        const result = [];
+        const seenKeys = new Set();
+
+        safeCurrent.forEach(localItem => {
+            if (!localItem || typeof localItem !== 'object') return;
+            const key = getKey(localItem);
+            if (key !== null && key !== undefined && String(key) !== '') {
+                const keyStr = String(key);
+                seenKeys.add(keyStr);
+                if (serverMap.has(keyStr)) {
+                    result.push({ ...localItem, ...serverMap.get(keyStr) });
+                } else {
+                    result.push(localItem);
+                }
             } else {
                 result.push(localItem);
             }
-        } else {
-            result.push(localItem);
-        }
-    });
-
-    // نضيف أي عناصر جديدة من السيرفر لم تكن موجودة محلياً
-    serverMap.forEach((srvItem, keyStr) => {
-        if (!seenKeys.has(keyStr)) {
-            result.push(srvItem);
-        }
-    });
-
-    return result.concat(withoutKey);
-}
-
-/**
- * يمنع تكرار استدعاء نفس دالة الحفظ في وقت متقارب جداً ويُرتّب التنفيذ بالتتابع
- */
-function createGuardedSave(saveFn, minIntervalMs = 350) {
-    let queue = Promise.resolve();
-    let lastRunAt = 0;
-
-    return function guardedSave(...args) {
-        queue = queue.then(async () => {
-            const now = Date.now();
-            const elapsed = now - lastRunAt;
-            if (elapsed < minIntervalMs) {
-                await new Promise(resolve => setTimeout(resolve, minIntervalMs - elapsed));
-            }
-            lastRunAt = Date.now();
-            return await saveFn.apply(this, args);
-        }).catch(err => {
-            console.error('خطأ أثناء الحفظ:', err);
-        });
-        return queue;
-    };
-}
-
-window.toSafeNumber = toSafeNumber;
-window.getResolvedApiBaseUrl = getResolvedApiBaseUrl;
-window.buildApiUrl = buildApiUrl;
-window.apiFetchJson = apiFetchJson;
-window.mergeCloudArraySafely = mergeCloudArraySafely;
-window.createGuardedSave = createGuardedSave;
-
-
-    // ==========================================
-// 2. مستمعات عامة آمنة (بدون تعارض مع المودالات أو فورم الخزينة)
-// ==========================================
-(function initSafeGlobalListeners() {
-    if (window.__safiraSafeGlobalListenersBound) return;
-    window.__safiraSafeGlobalListenersBound = true;
-
-    const recentButtonClicks = new WeakMap();
-    const DOUBLE_CLICK_GUARD_MS = 400;
-
-    document.addEventListener('click', (event) => {
-        const target = event.target;
-        if (!target || !(target instanceof Element)) return;
-
-        // نتحقق فقط على الأزرار أو عناصر التحكم التفاعلية
-        const interactiveEl = target.closest('button, [role="button"], a[data-action]');
-        if (!interactiveEl) return;
-
-        // استثناءات صريحة حتى لا يتعطل أي مودال أو تبويب أو زر سريع
-        if (
-            interactiveEl.hasAttribute('data-allow-rapid-click') ||
-            interactiveEl.closest('[data-modal], .modal, .modal-backdrop, [role="dialog"]') ||
-            interactiveEl.classList.contains('tab-btn') ||
-            interactiveEl.type === 'submit'
-        ) {
-            return;
-        }
-
-        const now = Date.now();
-        const lastClick = recentButtonClicks.get(interactiveEl) || 0;
-
-        if (now - lastClick < DOUBLE_CLICK_GUARD_MS) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            return;
-        }
-
-        recentButtonClicks.set(interactiveEl, now);
-    }, true); // Capture phase قبل مستمعات الأزرار الحساسة
-})();
-
-/**
- * ربط آمن لنموذج الخزينة (إيرادات/مصروفات/تسويات) يمنع الإرسال المزدوج ولا يتعارض مع زر الحفظ
- * @param {string|HTMLFormElement} formOrId
- * @param {Function} onSubmitHandler async (formDataObj, event, formEl) => {}
- */
-function bindSafeFinanceForm(formOrId, onSubmitHandler) {
-    const formEl = typeof formOrId === 'string'
-        ? document.getElementById(formOrId)
-        : formOrId;
-
-    if (!formEl || formEl.dataset.safiraFinanceBound === 'true') return;
-    formEl.dataset.safiraFinanceBound = 'true';
-
-    // التأكد أن زر الحفظ داخل الفورم لا يُمنع بالـ click guard
-    formEl.querySelectorAll('button[type="submit"], button:not([type])').forEach(btn => {
-        btn.setAttribute('data-allow-rapid-click', 'true');
-    });
-
-    let isSubmitting = false;
-
-    formEl.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-
-        if (isSubmitting) return;
-        isSubmitting = true;
-
-        const submitButtons = Array.from(formEl.querySelectorAll('button[type="submit"]'));
-        submitButtons.forEach(btn => {
-            btn.disabled = true;
         });
 
-        try {
-            const rawData = Object.fromEntries(new FormData(formEl).entries());
-            // تحويل أي حقول مالية معروفة لأرقام آمنة تلقائياً
-            ['amount', 'value', 'total', 'paid', 'remaining', 'discount', 'fee', 'commission'].forEach(key => {
-                if (key in rawData) {
-                    rawData[key] = toSafeNumber(rawData[key], 0);
-                }
-            });
-
-            if (typeof onSubmitHandler === 'function') {
-                await onSubmitHandler(rawData, event, formEl);
+        serverMap.forEach((srvItem, keyStr) => {
+            if (!seenKeys.has(keyStr)) {
+                result.push(srvItem);
             }
-        } finally {
-            isSubmitting = false;
-            submitButtons.forEach(btn => {
-                btn.disabled = false;
-            });
-        }
-    });
-}
+        });
 
-window.bindSafeFinanceForm = bindSafeFinanceForm;
-
-
-    
-  function scheduleGlobalUIUpdate(delay = 60) {
-    if (pendingRenderTimer) {
-      clearTimeout(pendingRenderTimer);
+        return result.concat(withoutKey);
     }
-    pendingRenderTimer = setTimeout(() => {
-      pendingRenderTimer = null;
-      executeGlobalUIUpdate();
-    }, delay);
-  }
 
-  // إتاحة التحديث العام من أي مكان في التطبيق
-  window.scheduleGlobalUIUpdate = scheduleGlobalUIUpdate;
-  window.executeGlobalUIUpdate = executeGlobalUIUpdate;
+    function createGuardedSave(saveFn, minIntervalMs = 350) {
+        let queue = Promise.resolve();
+        let lastRunAt = 0;
 
-  // ربط refreshDistributionAndWarehouseUI لتمرّ عبر الجدولة العامة الموحّدة
-  if (typeof window.refreshDistributionAndWarehouseUI === "function" && !window.refreshDistributionAndWarehouseUI.__globalWrapped) {
-    const origRefresh = window.refreshDistributionAndWarehouseUI;
-    const wrappedRefresh = function (...args) {
-      const res = origRefresh.apply(this, args);
-      scheduleGlobalUIUpdate(40);
-      return res;
-    };
-    wrappedRefresh.__globalWrapped = true;
-    wrappedRefresh.__isGlobalSyncWrapper = true;
-    window.refreshDistributionAndWarehouseUI = wrappedRefresh;
-  }
+        return function guardedSave(...args) {
+            queue = queue.then(async () => {
+                const now = Date.now();
+                const elapsed = now - lastRunAt;
+                if (elapsed < minIntervalMs) {
+                    await new Promise(resolve => setTimeout(resolve, minIntervalMs - elapsed));
+                }
+                lastRunAt = Date.now();
+                return await saveFn.apply(this, args);
+            }).catch(err => {
+                console.error('خطأ أثناء الحفظ:', err);
+            });
+            return queue;
+        };
+    }
 
-  // ربط تبديل التبويبات لتحديث واجهة التبويب النشط بسلاسة
-  if (typeof window.switchTab === "function" && !window.switchTab.__globalWrapped) {
-    const origSwitchTab = window.switchTab;
-    const wrappedSwitchTab = function (...args) {
-      const result = origSwitchTab.apply(this, args);
-      scheduleGlobalUIUpdate(40);
-      return result;
-    };
-    wrappedSwitchTab.__globalWrapped = true;
-    wrappedSwitchTab.__isGlobalSyncWrapper = true;
-    window.switchTab = wrappedSwitchTab;
-  }
+    window.toSafeNumber = toSafeNumber;
+    window.getResolvedApiBaseUrl = getResolvedApiBaseUrl;
+    window.buildApiUrl = buildApiUrl;
+    window.apiFetchJson = apiFetchJson;
+    window.mergeCloudArraySafely = mergeCloudArraySafely;
+    window.createGuardedSave = createGuardedSave;
 
-  // التقاط إتمام المزامنة السحابية لتحديث واجهة التطبيق بالكامل مرة واحدة مجمّعة
-  if (!console.log.__globalSyncWrapped) {
-    const origConsoleLog = console.log;
-    const wrappedConsoleLog = function (...args) {
-      origConsoleLog.apply(this, args);
-      if (!isRenderingAll) {
-        const text = args.map(a => String(a ?? "")).join(" ");
-        if (text.includes("SYNC OK")) {
-          scheduleGlobalUIUpdate(70);
+    function bindSafeFinanceForm(formOrId, onSubmitHandler) {
+        const formEl = typeof formOrId === 'string'
+            ? document.getElementById(formOrId)
+            : formOrId;
+
+        if (!formEl || formEl.dataset.safiraFinanceBound === 'true') return;
+        formEl.dataset.safiraFinanceBound = 'true';
+
+        formEl.querySelectorAll('button[type="submit"], button:not([type])').forEach(btn => {
+            btn.setAttribute('data-allow-rapid-click', 'true');
+        });
+
+        let isSubmitting = false;
+
+        formEl.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            if (isSubmitting) return;
+            isSubmitting = true;
+
+            const submitButtons = Array.from(formEl.querySelectorAll('button[type="submit"]'));
+            submitButtons.forEach(btn => {
+                btn.disabled = true;
+            });
+
+            try {
+                const rawData = Object.fromEntries(new FormData(formEl).entries());
+                ['amount', 'value', 'total', 'paid', 'remaining', 'discount', 'fee', 'commission'].forEach(key => {
+                    if (key in rawData) {
+                        rawData[key] = toSafeNumber(rawData[key], 0);
+                    }
+                });
+
+                if (typeof onSubmitHandler === 'function') {
+                    await onSubmitHandler(rawData, event, formEl);
+                }
+            } finally {
+                isSubmitting = false;
+                submitButtons.forEach(btn => {
+                    btn.disabled = false;
+                });
+            }
+        });
+    }
+
+    window.bindSafeFinanceForm = bindSafeFinanceForm;
+
+    function scheduleGlobalUIUpdate(delay = 60) {
+        if (pendingRenderTimer) {
+            clearTimeout(pendingRenderTimer);
         }
-      }
-    };
-    wrappedConsoleLog.__globalSyncWrapped = true;
-    wrappedConsoleLog.__isGlobalSyncWrapper = true;
-    console.log = wrappedConsoleLog;
-  }
+        pendingRenderTimer = setTimeout(() => {
+            pendingRenderTimer = null;
+            executeGlobalUIUpdate();
+        }, delay);
+    }
 
-  // تشغيل أولي بعد اكتمال تحميل الصفحة
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => scheduleGlobalUIUpdate(120), { once: true });
-  } else {
-    scheduleGlobalUIUpdate(120);
-  }
+    window.scheduleGlobalUIUpdate = scheduleGlobalUIUpdate;
+    window.executeGlobalUIUpdate = executeGlobalUIUpdate;
+
+    if (typeof window.refreshDistributionAndWarehouseUI === "function" && !window.refreshDistributionAndWarehouseUI.__globalWrapped) {
+        const origRefresh = window.refreshDistributionAndWarehouseUI;
+        const wrappedRefresh = function (...args) {
+            const res = origRefresh.apply(this, args);
+            scheduleGlobalUIUpdate(40);
+            return res;
+        };
+        wrappedRefresh.__globalWrapped = true;
+        wrappedRefresh.__isGlobalSyncWrapper = true;
+        window.refreshDistributionAndWarehouseUI = wrappedRefresh;
+    }
+
+    if (typeof window.switchTab === "function" && !window.switchTab.__globalWrapped) {
+        const origSwitchTab = window.switchTab;
+        const wrappedSwitchTab = function (...args) {
+            const result = origSwitchTab.apply(this, args);
+            scheduleGlobalUIUpdate(40);
+            return result;
+        };
+        wrappedSwitchTab.__globalWrapped = true;
+        wrappedSwitchTab.__isGlobalSyncWrapper = true;
+        window.switchTab = wrappedSwitchTab;
+    }
+
+    if (!console.log.__globalSyncWrapped) {
+        const origConsoleLog = console.log;
+        const wrappedConsoleLog = function (...args) {
+            origConsoleLog.apply(this, args);
+            if (!isRenderingAll) {
+                const text = args.map(a => String(a ?? "")).join(" ");
+                if (text.includes("SYNC OK")) {
+                    scheduleGlobalUIUpdate(70);
+                }
+            }
+        };
+        wrappedConsoleLog.__globalSyncWrapped = true;
+        wrappedConsoleLog.__isGlobalSyncWrapper = true;
+        console.log = wrappedConsoleLog;
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", () => scheduleGlobalUIUpdate(120), { once: true });
+    } else {
+        scheduleGlobalUIUpdate(120);
+    }
 })();
-
-
