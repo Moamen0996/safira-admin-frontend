@@ -7216,6 +7216,11 @@ async function renderFinancePage() {
                 else if (Array.isArray(payload.revenues)) store.revenues = payload.revenues;
 
                 if (Array.isArray(payload.expenses)) store.expenses = payload.expenses;
+
+                const custodyFromApi = payload.custodyReturnRequests || payload.custodyReturns || payload.returnCustodyRequests;
+                if (Array.isArray(custodyFromApi)) {
+                    store.custodyReturnRequests = custodyFromApi;
+                }
             }
             filterSoftDeletedFinance();
         }
@@ -7276,9 +7281,12 @@ async function renderFinancePage() {
         netBalanceEl.innerText = netBalance + " ج.م";
         netBalanceEl.className = `text-xl font-black mt-1 ${netBalance >= 0 ? 'text-safira-600' : 'text-rose-600'}`;
     }
+
+    if (typeof renderCourierFinancialTables === 'function') {
+        renderCourierFinancialTables();
+    }
 }
 window.renderFinancePage = renderFinancePage;
-
 function openAddIncomeModal() {
     const modal = document.getElementById('addIncomeModal');
     if (modal) {
