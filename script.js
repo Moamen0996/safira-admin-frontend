@@ -3704,11 +3704,19 @@ async function getData() {
 window.getData = getData;
 
 async function saveData(data) {
-    const payload = Object.assign({}, data || {});
+    const baseData = (data && typeof data === 'object')
+        ? data
+        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+
+    const payload = Object.assign({}, window.appData || {}, baseData);
+
     if (!Array.isArray(payload.statusRules)) {
         payload.statusRules = Array.isArray(window.appData?.statusRules)
             ? window.appData.statusRules
             : [];
+    }
+    if (!Array.isArray(payload.shipments) && Array.isArray(window.appData?.shipments)) {
+        payload.shipments = window.appData.shipments;
     }
 
     window.appData = payload;
