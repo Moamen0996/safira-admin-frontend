@@ -7252,7 +7252,7 @@ async function renderFinancePage() {
                         ? sPayload.requests
                         : (Array.isArray(sPayload?.data) ? sPayload.data : [])));
 
-            const custodyItems = rawSettlements.filter(
+         const custodyItems = rawSettlements.filter(
                 item => item && (
                     item.requestType === 'custody_return' ||
                     item.type === 'custody_return' ||
@@ -7269,14 +7269,33 @@ async function renderFinancePage() {
             custodyItems.forEach((item, idx) => {
                 const key = String(item?.id || item?._id || `remote-${idx}`);
                 const prev = mergedMap.get(key) || {};
-                mergedMap.set(key, { ...prev, ...item });
+                const prevStatus = typeof getCustodyReturnStatus === 'function'
+                    ? getCustodyReturnStatus(prev)
+                    : String(prev?.status || prev?.returnStatus || 'معلق').trim();
+                const remoteStatus = typeof getCustodyReturnStatus === 'function'
+                    ? getCustodyReturnStatus(item)
+                    : String(item?.status || item?.returnStatus || 'معلق').trim();
+                const prevIsFinal = typeof isFinalCustodyReturnStatus === 'function'
+                    ? isFinalCustodyReturnStatus(prevStatus)
+                    : (prevStatus === 'معتمد' || prevStatus === 'تم الاعتماد' || prevStatus === 'تم الاستلام' || prevStatus === 'مرفوض');
+                const remoteIsFinal = typeof isFinalCustodyReturnStatus === 'function'
+                    ? isFinalCustodyReturnStatus(remoteStatus)
+                    : (remoteStatus === 'معتمد' || remoteStatus === 'تم الاعتماد' || remoteStatus === 'تم الاستلام' || remoteStatus === 'مرفوض');
+                const keepLocalFinal = prevIsFinal && !remoteIsFinal;
+
+                mergedMap.set(key, {
+                    ...prev,
+                    ...item,
+                    status: keepLocalFinal ? prev.status : (item.status ?? prev.status),
+                    returnStatus: keepLocalFinal ? prev.returnStatus : (item.returnStatus ?? prev.returnStatus),
+                    custodyApproved: keepLocalFinal ? (prevStatus !== 'مرفوض') : (item.custodyApproved ?? prev.custodyApproved)
+                });
             });
             store.custodyReturnRequests = Array.from(mergedMap.values());
         }
     } catch (err) {
         console.error('Failed to load custody return settlements:', err);
     }
-
     const incomeBody = document.getElementById('incomeTableBody');
     let totalIn = 0;
     const incomesList = Array.isArray(store.incomes) ? store.incomes : (Array.isArray(store.revenues) ? store.revenues : []);
