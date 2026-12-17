@@ -4073,9 +4073,9 @@ function saveWarehouseReturnsChanges() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     try {
         if (typeof saveData === 'function') {
-            saveData();
+            saveData(store);
         } else if (typeof saveAppData === 'function') {
-            saveAppData();
+            saveAppData(store);
         } else if (typeof syncToCloud === 'function') {
             syncToCloud('shipments', store.shipments);
         }
