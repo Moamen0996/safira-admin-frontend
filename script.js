@@ -4059,32 +4059,62 @@ function getWarehouseReturnApproverName() {
     );
 }
 
-function saveWarehouseReturnsChanges() {
+function syncItemToStoreShipments(targetCode, patch) {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    if (typeof saveData === 'function') {
-        saveData();
-    } else if (typeof saveAppData === 'function') {
-        saveAppData();
-    } else if (typeof syncToCloud === 'function') {
-        syncToCloud('shipments', store.shipments);
+    if (!Array.isArray(store.shipments)) return;
+    const shipmentItem = store.shipments.find(s => s && String(s.code || s.id) === String(targetCode));
+    if (shipmentItem) {
+        Object.assign(shipmentItem, patch);
     }
 }
 
+function saveWarehouseReturnsChanges() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    try {
+        if (typeof saveData === 'function') {
+            saveData();
+        } else if (typeof saveAppData === 'function') {
+            saveAppData();
+        } else if (typeof syncToCloud === 'function') {
+            syncToCloud('shipments', store.shipments);
+        }
+    } catch (err) {
+        console.error('Error saving warehouse returns changes:', err);
+    }
+}
+
+function refreshWarehouseReturnsUiAfterChange() {
+    renderWarehouseReturnsTable();
+    requestAnimationFrame(() => {
+        if (document.getElementById('warehouseReturnsTable')) {
+            renderWarehouseReturnsTable();
+        }
+        if (typeof renderOrdersTable === 'function') {
+            renderOrdersTable();
+        }
+    });
+}
+
 window.approveWarehouseReturn = function (code) {
+    const targetCode = String(code);
     const list = getWarehouseReturnsSourceList();
-    const item = list.find(s => s && String(s.code || s.id) === String(code));
+    const item = list.find(s => s && String(s.code || s.id) === targetCode);
     if (!item) return;
 
-    item.warehouseApproved = true;
-    item.warehouseReturnStatus = 'approved';
-    item.status = 'في المخزن';
-    item.warehouseApprovedAt = new Date().toISOString();
-    item.warehouseApprovedBy = getWarehouseReturnApproverName();
+    const patch = {
+        warehouseApproved: true,
+        warehouseReturnStatus: 'approved',
+        status: 'في المخزن',
+        warehouseApprovedAt: new Date().toISOString(),
+        warehouseApprovedBy: getWarehouseReturnApproverName()
+    };
+
+    Object.assign(item, patch);
+    syncItemToStoreShipments(targetCode, patch);
 
     saveWarehouseReturnsChanges();
-    renderWarehouseReturnsTable();
+    refreshWarehouseReturnsUiAfterChange();
 
-    if (typeof renderOrdersTable === 'function') renderOrdersTable();
     if (typeof showNotification === 'function') {
         showNotification(`تم اعتماد المرتجع ${code} بنجاح`, 'success');
     }
@@ -4092,27 +4122,30 @@ window.approveWarehouseReturn = function (code) {
 
 window.changeWarehouseReturnStatus = function (code, nextStatus) {
     if (!nextStatus) return;
+    const targetCode = String(code);
     const list = getWarehouseReturnsSourceList();
-    const item = list.find(s => s && String(s.code || s.id) === String(code));
+    const item = list.find(s => s && String(s.code || s.id) === targetCode);
     if (!item) return;
 
-    item.status = nextStatus;
-    item.statusChangedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const isWarehouse = nextStatus === 'في المخزن';
+    const patch = {
+        status: nextStatus,
+        statusChangedAt: nowIso,
+        warehouseApproved: isWarehouse,
+        warehouseReturnStatus: isWarehouse ? 'approved' : 'pending',
+        ...(isWarehouse ? {
+            warehouseApprovedAt: nowIso,
+            warehouseApprovedBy: getWarehouseReturnApproverName()
+        } : {})
+    };
 
-    if (nextStatus === 'في المخزن') {
-        item.warehouseApproved = true;
-        item.warehouseReturnStatus = 'approved';
-        item.warehouseApprovedAt = new Date().toISOString();
-        item.warehouseApprovedBy = getWarehouseReturnApproverName();
-    } else {
-        item.warehouseApproved = false;
-        item.warehouseReturnStatus = 'pending';
-    }
+    Object.assign(item, patch);
+    syncItemToStoreShipments(targetCode, patch);
 
     saveWarehouseReturnsChanges();
-    renderWarehouseReturnsTable();
+    refreshWarehouseReturnsUiAfterChange();
 
-    if (typeof renderOrdersTable === 'function') renderOrdersTable();
     if (typeof showNotification === 'function') {
         showNotification(`تم تحديث حالة الشحنة ${code} إلى (${nextStatus})`, 'info');
     }
@@ -4205,6 +4238,8 @@ function renderWarehouseReturnsTable() {
     }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
 }
 window.renderWarehouseReturnsTable = renderWarehouseReturnsTable;
+
+
 
 function refreshDistributionAndWarehouseUI() {
     const masterCb = document.getElementById('selectAllShipments');
