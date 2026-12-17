@@ -7193,10 +7193,11 @@ async function renderFinancePage() {
     filterSoftDeletedFinance();
 
     const apiBase = resolveCourierFinanceApiBase();
-    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+    const financeEndpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+    const settlementsEndpoint = apiBase.endsWith('/api') ? `${apiBase}/settlements` : `${apiBase}/api/settlements`;
 
     try {
-        const res = await fetch(endpoint, {
+        const res = await fetch(financeEndpoint, {
             method: 'GET',
             headers: { 'Content-Type': 'application/json' },
             cache: 'no-store'
@@ -7226,6 +7227,50 @@ async function renderFinancePage() {
         }
     } catch (err) {
         console.error('Failed to load finance data:', err);
+    }
+
+    try {
+        const sRes = await fetch(settlementsEndpoint, {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store'
+        });
+
+        if (sRes.ok) {
+            const sPayload = await sRes.json().catch(() => ({}));
+            const rawSettlements = Array.isArray(sPayload)
+                ? sPayload
+                : (Array.isArray(sPayload?.items)
+                    ? sPayload.items
+                    : (Array.isArray(sPayload?.data)
+                        ? sPayload.data
+                        : (Array.isArray(sPayload?.settlements) ? sPayload.settlements : [])));
+
+            const custodyItems = rawSettlements.filter(
+                item => item && (
+                    item.requestType === 'custody_return' ||
+                    item.type === 'custody_return' ||
+                    String(item.requestType || '').toLowerCase() === 'custody_return'
+                )
+            );
+
+            if (custodyItems.length > 0) {
+                const existing = Array.isArray(store.custodyReturnRequests) ? store.custodyReturnRequests : [];
+                const mergedMap = new Map();
+                existing.forEach((item, idx) => {
+                    const key = String(item?.id || item?._id || `local-${idx}`);
+                    mergedMap.set(key, item);
+                });
+                custodyItems.forEach((item, idx) => {
+                    const key = String(item?.id || item?._id || `remote-${idx}`);
+                    const prev = mergedMap.get(key) || {};
+                    mergedMap.set(key, { ...prev, ...item });
+                });
+                store.custodyReturnRequests = Array.from(mergedMap.values());
+            }
+        }
+    } catch (err) {
+        console.error('Failed to load custody return settlements:', err);
     }
 
     const incomeBody = document.getElementById('incomeTableBody');
@@ -7287,6 +7332,9 @@ async function renderFinancePage() {
     }
 }
 window.renderFinancePage = renderFinancePage;
+
+
+
 function openAddIncomeModal() {
     const modal = document.getElementById('addIncomeModal');
     if (modal) {
