@@ -6924,10 +6924,90 @@ window.openCourierMapModal = window.openCourierMapModal || function () {
 // ==========================================
 // 10. الإدارة المالية والخزينة والمصروفات
 // ==========================================
+function getCustodyReturnList(store) {
+    if (!store || typeof store !== 'object') return [];
+    const candidates = [
+        store.custodyReturnRequests,
+        store.custodyReturns,
+        store.returnCustodyRequests
+    ];
+    const found = candidates.find(arr => Array.isArray(arr));
+    if (found) {
+        store.custodyReturnRequests = found;
+        return found;
+    }
+    store.custodyReturnRequests = [];
+    return store.custodyReturnRequests;
+}
+
+function getCustodyReturnAmount(item) {
+    const raw = item?.amount ?? item?.custodyAmount ?? item?.cashAmount ?? item?.collectedAmount ?? 0;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : 0;
+}
+
+function getCustodyReturnStatus(item) {
+    return String(item?.status || item?.returnStatus || 'معلق').trim() || 'معلق';
+}
+
+function isFinalCustodyReturnStatus(statusText) {
+    const s = String(statusText || '').trim();
+    return s === 'معتمد' || s === 'تم الاعتماد' || s === 'تم الاستلام' || s === 'مرفوض';
+}
+
+function formatCustodyReturnDate(item) {
+    const rawDate = item?.createdAt || item?.requestedAt || item?.submittedAt || item?.date || '';
+    if (!rawDate) return '-';
+    const parsed = new Date(rawDate);
+    if (Number.isNaN(parsed.getTime())) return String(rawDate);
+    return parsed.toLocaleString('ar-EG', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
 function renderCourierFinancialTables() {
     const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
     if (!Array.isArray(store.payoutRequests)) store.payoutRequests = [];
     if (!Array.isArray(store.settlementRequests)) store.settlementRequests = [];
+    const custodyList = getCustodyReturnList(store);
+
+    const custodyBody = document.getElementById('courierCustodyReturnRequestsBody');
+    if (custodyBody) {
+        custodyBody.innerHTML = custodyList.map(item => {
+            const id = String(item?.id || '');
+            const amount = getCustodyReturnAmount(item);
+            const status = getCustodyReturnStatus(item);
+            const isFinal = isFinalCustodyReturnStatus(status);
+            const badgeClass =
+                status === 'مرفوض'
+                    ? 'bg-rose-100 text-rose-700'
+                    : isFinal
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-700';
+
+            const actionsHtml = isFinal
+                ? `<span class="text-[11px] font-bold text-slate-400">مغلق</span>`
+                : `<div class="inline-flex items-center gap-1.5">
+                       <button type="button" onclick="approveCustodyReturn('${escapeCourierFinanceHtml(id)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold">اعتماد الاستلام</button>
+                       <button type="button" onclick="rejectCustodyReturn('${escapeCourierFinanceHtml(id)}')" class="bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold">رفض</button>
+                   </div>`;
+
+            return `
+                <tr class="border-b hover:bg-slate-50">
+                    <td class="p-3.5 font-mono font-bold text-slate-700">${escapeCourierFinanceHtml(item?.requestNumber || item?.code || id || '-')}</td>
+                    <td class="p-3.5 font-bold text-slate-800">${escapeCourierFinanceHtml(item?.courierName || item?.name || 'مندوب')}</td>
+                    <td class="p-3.5 font-bold font-mono text-emerald-700">${amount.toLocaleString()} ج.م</td>
+                    <td class="p-3.5 text-slate-500">${escapeCourierFinanceHtml(formatCustodyReturnDate(item))}</td>
+                    <td class="p-3.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeClass}">${escapeCourierFinanceHtml(status)}</span></td>
+                    <td class="p-3.5 text-center">${actionsHtml}</td>
+                </tr>
+            `;
+        }).join('') || `<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد طلبات رد عهدة حالياً</td></tr>`;
+    }
 
     const payoutBody = document.getElementById('courierPayoutRequestsBody');
     if (payoutBody) {
@@ -6954,6 +7034,72 @@ function renderCourierFinancialTables() {
     }
 }
 window.renderCourierFinancialTables = renderCourierFinancialTables;
+
+window.approveCustodyReturn = async function (id) {
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const list = getCustodyReturnList(store);
+    const req = list.find(r => r && String(r.id) === String(id));
+    if (!req) return;
+
+    const amount = getCustodyReturnAmount(req);
+    const courierName = req.courierName || req.name || 'مندوب';
+
+    req.status = 'معتمد';
+    req.returnStatus = 'معتمد';
+    req.custodyApproved = true;
+    req.approvedAt = new Date().toISOString();
+
+    if (!Array.isArray(store.incomes)) store.incomes = [];
+    const newIncome = {
+        id: `REV-${Date.now()}`,
+        title: `توريد ورد عهدة - ${courierName}`,
+        amount,
+        category: 'رد عهدة مندوب',
+        date: new Date().toISOString().split('T')[0]
+    };
+    store.incomes.unshift(newIncome);
+
+    try {
+        const apiBase = resolveCourierFinanceApiBase();
+        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+        await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'revenues',
+                ...newIncome,
+                custodyReturnId: req.id,
+                courierId: req.courierId || '',
+                courierName
+            })
+        });
+    } catch (e) {
+        console.error("Cloud sync error:", e);
+    }
+
+    if (typeof renderCourierFinancialTables === 'function') renderCourierFinancialTables();
+    if (typeof renderFinancePage === 'function') renderFinancePage();
+    if (typeof notifyCourierFinance === 'function') {
+        notifyCourierFinance("تم اعتماد استلام العهدة وإضافتها للإيرادات", "success");
+    }
+};
+
+window.rejectCustodyReturn = function (id) {
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const list = getCustodyReturnList(store);
+    const req = list.find(r => r && String(r.id) === String(id));
+    if (!req) return;
+
+    req.status = 'مرفوض';
+    req.returnStatus = 'مرفوض';
+    req.custodyApproved = false;
+    req.rejectedAt = new Date().toISOString();
+
+    if (typeof renderCourierFinancialTables === 'function') renderCourierFinancialTables();
+    if (typeof notifyCourierFinance === 'function') {
+        notifyCourierFinance("تم رفض طلب رد العهدة", "warning");
+    }
+};
 
 window.approvePayout = async function (id) {
     const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
