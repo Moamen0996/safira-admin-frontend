@@ -3997,42 +3997,137 @@ window.calculateReturnAnalytics = calculateReturnAnalytics;
 window.renderReturnAnalyticsUI = renderReturnAnalyticsUI;
 
 // ===== جدول اعتماد المرتجع من المندوب - جديد =====
-function isWarehouseReturnApproved(s) {
-    if (!s) return false;
-    return Boolean(
-        s.warehouseApproved ||
-        s.warehouseReturnStatus === 'approved' ||
-        s.status === 'في المخزن'
-    );
+function escapeWarehouseReturnHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
-window.isWarehouseReturnApproved = isWarehouseReturnApproved;
 
-if (typeof formatDateTime !== "function") {
+function escapeWarehouseReturnAttr(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;');
+}
+
+if (typeof isWarehouseReturnApproved !== 'function') {
+    function isWarehouseReturnApproved(s) {
+        if (!s) return false;
+        return Boolean(
+            s.warehouseApproved ||
+            s.warehouseReturnStatus === 'approved' ||
+            s.status === 'في المخزن'
+        );
+    }
+    window.isWarehouseReturnApproved = isWarehouseReturnApproved;
+}
+
+if (typeof formatDateTime !== 'function') {
     function formatDateTime(val) {
-        if (!val) return "-";
+        if (!val) return '-';
         const d = new Date(val);
         if (Number.isNaN(d.getTime())) return String(val);
-        return d.toLocaleString("ar-EG", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit"
+        return d.toLocaleString('ar-EG', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
         });
     }
 }
+
+function getWarehouseReturnsSourceList() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (typeof getWarehouseReturns === 'function') {
+        const res = getWarehouseReturns();
+        if (Array.isArray(res)) return res;
+    }
+    return Array.isArray(store.shipments) ? store.shipments : [];
+}
+
+function getWarehouseReturnApproverName() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    return (
+        window.currentUser?.name ||
+        store.currentUser?.name ||
+        localStorage.getItem('safiraAdminUser') ||
+        'الإدارة'
+    );
+}
+
+function saveWarehouseReturnsChanges() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    if (typeof saveData === 'function') {
+        saveData();
+    } else if (typeof saveAppData === 'function') {
+        saveAppData();
+    } else if (typeof syncToCloud === 'function') {
+        syncToCloud('shipments', store.shipments);
+    }
+}
+
+window.approveWarehouseReturn = function (code) {
+    const list = getWarehouseReturnsSourceList();
+    const item = list.find(s => s && String(s.code || s.id) === String(code));
+    if (!item) return;
+
+    item.warehouseApproved = true;
+    item.warehouseReturnStatus = 'approved';
+    item.status = 'في المخزن';
+    item.warehouseApprovedAt = new Date().toISOString();
+    item.warehouseApprovedBy = getWarehouseReturnApproverName();
+
+    saveWarehouseReturnsChanges();
+    renderWarehouseReturnsTable();
+
+    if (typeof renderOrdersTable === 'function') renderOrdersTable();
+    if (typeof showNotification === 'function') {
+        showNotification(`تم اعتماد المرتجع ${code} بنجاح`, 'success');
+    }
+};
+
+window.changeWarehouseReturnStatus = function (code, nextStatus) {
+    if (!nextStatus) return;
+    const list = getWarehouseReturnsSourceList();
+    const item = list.find(s => s && String(s.code || s.id) === String(code));
+    if (!item) return;
+
+    item.status = nextStatus;
+    item.statusChangedAt = new Date().toISOString();
+
+    if (nextStatus === 'في المخزن') {
+        item.warehouseApproved = true;
+        item.warehouseReturnStatus = 'approved';
+        item.warehouseApprovedAt = new Date().toISOString();
+        item.warehouseApprovedBy = getWarehouseReturnApproverName();
+    } else {
+        item.warehouseApproved = false;
+        item.warehouseReturnStatus = 'pending';
+    }
+
+    saveWarehouseReturnsChanges();
+    renderWarehouseReturnsTable();
+
+    if (typeof renderOrdersTable === 'function') renderOrdersTable();
+    if (typeof showNotification === 'function') {
+        showNotification(`تم تحديث حالة الشحنة ${code} إلى (${nextStatus})`, 'info');
+    }
+};
 
 // ====== جدول اعتماد المرتجع من المندوب - جديد ======
 function renderWarehouseReturnsTable() {
     const el = document.getElementById('warehouseReturnsTable');
     if (!el) return;
 
-    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    const q = (document.getElementById('wrApproveSearch')?.value || '').trim();
+    const q = (document.getElementById('wrApproveSearch')?.value || '').trim().toLowerCase();
     const st = document.getElementById('wrApproveStatusFilter')?.value || '';
     const cf = document.getElementById('wrApproveCourierFilter')?.value || '';
 
-    const list = typeof getWarehouseReturns === 'function' ? getWarehouseReturns() : (store.shipments || []);
+    const list = getWarehouseReturnsSourceList();
 
     const cfEl = document.getElementById('wrApproveCourierFilter');
     if (cfEl && cfEl.options.length <= 1) {
@@ -4051,7 +4146,12 @@ function renderWarehouseReturnsTable() {
         if (st === 'pending' && isApproved) return false;
         if (st === 'approved' && !isApproved) return false;
         if (cf && (s.courier || s.courierName) !== cf) return false;
-        if (q && !((s.code || s.id || '').toString().includes(q))) return false;
+        if (q) {
+            const matchCode = String(s.code || s.id || '').toLowerCase().includes(q);
+            const matchMerchant = String(s.merchant || s.merchantName || '').toLowerCase().includes(q);
+            const matchCustomer = String(s.customer || s.customerName || '').toLowerCase().includes(q);
+            if (!matchCode && !matchMerchant && !matchCustomer) return false;
+        }
         return true;
     });
 
@@ -4061,21 +4161,46 @@ function renderWarehouseReturnsTable() {
     if (apprEl) apprEl.textContent = list.filter(s => s && isWarehouseReturnApproved(s)).length;
 
     el.innerHTML = filtered.map(function (s) {
-        const code = s.code || s.id;
+        const code = s.code || s.id || '';
+        const safeCodeHtml = escapeWarehouseReturnHtml(code);
+        const safeCodeAttr = escapeWarehouseReturnAttr(code);
         const isApproved = isWarehouseReturnApproved(s);
-        return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-green-50/40' : '') + '">'
-            + '<td class="p-2.5 font-bold">' + code + '</td>'
-            + '<td class="p-2.5">' + (s.merchant || s.merchantName || '-') + '</td>'
-            + '<td class="p-2.5">' + (s.customer || s.customerName || '-') + ' / ' + (s.phone || s.customerPhone || '-') + ' / ' + (s.area || '') + ' / ' + (s.city || '') + '</td>'
-            + '<td class="p-2.5">' + (s.courier || s.courierName || '-') + '</td>'
-            + '<td class="p-2.5">' + (s.returnReason || s.status) + ' - ' + (s.notes || s.note || '') + '</td>'
-            + '<td class="p-2.5 font-bold">' + (s.cod || s.amount || 0) + '</td>'
-            + '<td class="p-2.5">' + formatDateTime(s.courierChangedAt || s.statusChangedAt || s.returnedAt) + '</td>'
-            + '<td class="p-2.5 font-bold">' + formatDateTime(s.warehouseApprovedAt || s.approvedAt) + '</td>'
-            + '<td class="p-2.5">' + (s.warehouseApprovedBy || s.approvedBy || '-') + '</td>'
-            + '<td class="p-2.5"><span class="' + (isApproved ? 'text-green-700 bg-green-100 px-2 py-1 rounded' : 'text-amber-700 bg-amber-100 px-2 py-1 rounded') + '">' + (isApproved ? 'تم الاعتماد ✅' : 'بانتظار الاعتماد') + '</span></td>'
-            + '<td class="p-2.5"><select onchange="changeWarehouseReturnStatus(\'' + code + '\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option><option>رفض الاستلام</option><option>مرتجع</option><option>تهرب عند الوصول</option><option>تعذر الوصول</option><option>مؤجل 7 ايام</option><option>تم التسليم</option></select></td>'
-            + '<td class="p-2.5 text-center">' + (isApproved ? '<span class="text-green-600 font-bold text-[11px]">معتمد<br>' + formatDateTime(s.warehouseApprovedAt) + '<br>' + (s.warehouseApprovedBy || '') + '</span>' : '<button type="button" onclick="approveWarehouseReturn(\'' + code + '\')" class="bg-green-600 text-white px-3 py-1.5 rounded-lg font-bold">اعتماد</button>') + '</td>'
+
+        const customerLine = [
+            s.customer || s.customerName || '-',
+            s.phone || s.customerPhone || '-',
+            s.area || '',
+            s.city || ''
+        ].filter(Boolean).join(' / ');
+
+        const reasonLine = [
+            s.returnReason || s.status || '-',
+            s.notes || s.note || ''
+        ].filter(Boolean).join(' - ');
+
+        const statusBadge = isApproved
+            ? '<span class="inline-block whitespace-nowrap text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-lg text-xs font-bold">تم الاعتماد ✅</span>'
+            : '<span class="inline-block whitespace-nowrap text-amber-700 bg-amber-100 px-2.5 py-1 rounded-lg text-xs font-bold">بانتظار الاعتماد</span>';
+
+        const actionCell = isApproved
+            ? '<span class="inline-block whitespace-nowrap text-emerald-700 font-bold text-[11px] leading-tight">معتمد<br>'
+                + escapeWarehouseReturnHtml(formatDateTime(s.warehouseApprovedAt || s.approvedAt))
+                + '<br>' + escapeWarehouseReturnHtml(s.warehouseApprovedBy || s.approvedBy || '') + '</span>'
+            : '<button type="button" onclick="approveWarehouseReturn(\'' + safeCodeAttr + '\')" class="whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition">اعتماد</button>';
+
+        return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-emerald-50/40' : '') + '">'
+            + '<td class="p-2.5 font-bold whitespace-nowrap">' + safeCodeHtml + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(s.merchant || s.merchantName || '-') + '</td>'
+            + '<td class="p-2.5">' + escapeWarehouseReturnHtml(customerLine) + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(s.courier || s.courierName || '-') + '</td>'
+            + '<td class="p-2.5">' + escapeWarehouseReturnHtml(reasonLine) + '</td>'
+            + '<td class="p-2.5 font-bold font-mono whitespace-nowrap">' + escapeWarehouseReturnHtml(s.cod || s.amount || 0) + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(formatDateTime(s.courierChangedAt || s.statusChangedAt || s.returnedAt)) + '</td>'
+            + '<td class="p-2.5 font-bold whitespace-nowrap">' + escapeWarehouseReturnHtml(formatDateTime(s.warehouseApprovedAt || s.approvedAt)) + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(s.warehouseApprovedBy || s.approvedBy || '-') + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap">' + statusBadge + '</td>'
+            + '<td class="p-2.5 whitespace-nowrap"><select onchange="changeWarehouseReturnStatus(\'' + safeCodeAttr + '\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option><option>رفض الاستلام</option><option>مرتجع</option><option>تهرب عند الوصول</option><option>تعذر الوصول</option><option>مؤجل 7 ايام</option><option>تم التسليم</option></select></td>'
+            + '<td class="p-2.5 text-center whitespace-nowrap">' + actionCell + '</td>'
             + '</tr>';
     }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
 }
