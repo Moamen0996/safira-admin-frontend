@@ -4040,14 +4040,7 @@ if (typeof formatDateTime !== 'function') {
     }
 }
 
-function getWarehouseReturnsSourceList() {
-    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    if (typeof getWarehouseReturns === 'function') {
-        const res = getWarehouseReturns();
-        if (Array.isArray(res)) return res;
-    }
-    return Array.isArray(store.shipments) ? store.shipments : [];
-}
+
 
 function getWarehouseReturnApproverName() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
