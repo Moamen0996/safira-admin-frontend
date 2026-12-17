@@ -7172,6 +7172,14 @@ window.approveSettlement = async function (id) {
     }
 };
 
+function getSettlementsScopeUrl(apiBase, id = '') {
+    const base = String(apiBase || '').replace(/\/+$/, '');
+    const financeUrl = base.endsWith('/api') ? `${base}/finance` : `${base}/api/finance`;
+    const params = new URLSearchParams({ scope: 'settlements' });
+    if (id) params.set('id', String(id));
+    return `${financeUrl}?${params.toString()}`;
+}
+
 async function renderFinancePage() {
     if (typeof ensureAppDataStructure === 'function') {
         ensureAppDataStructure();
@@ -7194,12 +7202,11 @@ async function renderFinancePage() {
 
     const apiBase = resolveCourierFinanceApiBase();
     const financeEndpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
-    const settlementsEndpoint = apiBase.endsWith('/api') ? `${apiBase}/settlements` : `${apiBase}/api/settlements`;
+    const settlementsScopeEndpoint = getSettlementsScopeUrl(apiBase);
 
     try {
         const res = await fetch(financeEndpoint, {
             method: 'GET',
-            headers: { 'Content-Type': 'application/json' },
             cache: 'no-store'
         });
 
@@ -7230,9 +7237,8 @@ async function renderFinancePage() {
     }
 
     try {
-        const sRes = await fetch(settlementsEndpoint, {
+        const sRes = await fetch(settlementsScopeEndpoint, {
             method: 'GET',
-            headers: { 'Content-Type': 'application/json' },
             cache: 'no-store'
         });
 
@@ -7240,11 +7246,11 @@ async function renderFinancePage() {
             const sPayload = await sRes.json().catch(() => ({}));
             const rawSettlements = Array.isArray(sPayload)
                 ? sPayload
-                : (Array.isArray(sPayload?.items)
-                    ? sPayload.items
-                    : (Array.isArray(sPayload?.data)
-                        ? sPayload.data
-                        : (Array.isArray(sPayload?.settlements) ? sPayload.settlements : [])));
+                : (Array.isArray(sPayload?.settlements)
+                    ? sPayload.settlements
+                    : (Array.isArray(sPayload?.requests)
+                        ? sPayload.requests
+                        : (Array.isArray(sPayload?.data) ? sPayload.data : [])));
 
             const custodyItems = rawSettlements.filter(
                 item => item && (
@@ -7254,20 +7260,18 @@ async function renderFinancePage() {
                 )
             );
 
-            if (custodyItems.length > 0) {
-                const existing = Array.isArray(store.custodyReturnRequests) ? store.custodyReturnRequests : [];
-                const mergedMap = new Map();
-                existing.forEach((item, idx) => {
-                    const key = String(item?.id || item?._id || `local-${idx}`);
-                    mergedMap.set(key, item);
-                });
-                custodyItems.forEach((item, idx) => {
-                    const key = String(item?.id || item?._id || `remote-${idx}`);
-                    const prev = mergedMap.get(key) || {};
-                    mergedMap.set(key, { ...prev, ...item });
-                });
-                store.custodyReturnRequests = Array.from(mergedMap.values());
-            }
+            const existing = Array.isArray(store.custodyReturnRequests) ? store.custodyReturnRequests : [];
+            const mergedMap = new Map();
+            existing.forEach((item, idx) => {
+                const key = String(item?.id || item?._id || `local-${idx}`);
+                mergedMap.set(key, item);
+            });
+            custodyItems.forEach((item, idx) => {
+                const key = String(item?.id || item?._id || `remote-${idx}`);
+                const prev = mergedMap.get(key) || {};
+                mergedMap.set(key, { ...prev, ...item });
+            });
+            store.custodyReturnRequests = Array.from(mergedMap.values());
         }
     } catch (err) {
         console.error('Failed to load custody return settlements:', err);
@@ -7332,6 +7336,32 @@ async function renderFinancePage() {
     }
 }
 window.renderFinancePage = renderFinancePage;
+
+async function syncCustodyReturnStatusToServer(req, newStatus) {
+    const apiBase = resolveCourierFinanceApiBase();
+    const recordId = req?._id || req?.id;
+
+    try {
+        if (recordId) {
+            const patchUrl = getSettlementsScopeUrl(apiBase, recordId);
+            const patchRes = await fetch(patchUrl, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    scope: 'settlements',
+                    id: recordId,
+                    status: newStatus,
+                    returnStatus: newStatus,
+                    custodyApproved: newStatus === 'معتمد',
+                    reviewedAt: new Date().toISOString()
+                })
+            });
+            if (patchRes.ok) return;
+        }
+    } catch (e) {
+        console.error('Custody return status sync error:', e);
+    }
+}
 
 
 
