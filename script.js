@@ -4418,7 +4418,7 @@ function renderWarehouseReturnsTable() {
             + '<td class="p-2.5 font-bold whitespace-nowrap">' + escapeWarehouseReturnHtml(formatDateTime(s.warehouseApprovedAt || s.approvedAt)) + '</td>'
             + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(s.warehouseApprovedBy || s.approvedBy || '-') + '</td>'
             + '<td class="p-2.5 whitespace-nowrap">' + statusBadge + '</td>'
-            + '<td class="p-2.5 whitespace-nowrap"><select onchange="changeWarehouseReturnStatus(\'' + safeCodeAttr + '\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option><option>رفض الاستلام</option><option>مرتجع</option><option>تهرب عند الوصول</option><option>تعذر الوصول</option><option>مؤجل 7 ايام</option><option>تم التسليم</option></select></td>'
+           + '<td class="p-2.5 whitespace-nowrap"><select onchange="changeWarehouseReturnStatus(\'' + safeCodeAttr + '\',this.value)" class="bg-slate-50 border rounded-lg text-xs px-2 py-1"><option value="">تغيير...</option>' + selectOptionsHtml + '</select></td>'
             + '<td class="p-2.5 text-center whitespace-nowrap">' + actionCell + '</td>'
             + '</tr>';
     }).join('') || '<tr><td colspan="12" class="p-4 text-center text-slate-400">مفيش مرتجعات بالفلتر ده</td></tr>';
