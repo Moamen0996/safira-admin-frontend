@@ -4243,13 +4243,30 @@ window.changeWarehouseReturnStatus = function (code, nextStatus) {
     if (!item) return;
 
     const nowIso = new Date().toISOString();
-    const isWarehouse = nextStatus === 'في المخزن';
     const approverName = typeof getWarehouseReturnApproverName === 'function'
         ? getWarehouseReturnApproverName()
         : 'الإدارة';
 
+    const matchedRule = typeof findMatchingStatusRule === 'function'
+        ? findMatchingStatusRule(nextStatus)
+        : null;
+
+    const warehouseMove = String(
+        matchedRule?.warehouseAction ||
+        matchedRule?.warehouseMovement ||
+        matchedRule?.stockMovement ||
+        ''
+    ).trim();
+
+    const isWarehouse = nextStatus === 'في المخزن'
+        || /مخزن|warehouse|return_to_warehouse/i.test(warehouseMove);
+
     const patch = {
         status: nextStatus,
+        statusRuleName: matchedRule ? (matchedRule.name || matchedRule.status || nextStatus) : nextStatus,
+        collectionType: matchedRule?.collectionType ?? matchedRule?.collection ?? item.collectionType,
+        merchantShippingRule: matchedRule?.merchantShipping ?? item.merchantShippingRule,
+        damageRule: matchedRule?.damageRule ?? item.damageRule,
         statusChangedAt: nowIso,
         warehouseApproved: isWarehouse,
         warehouseReturnStatus: isWarehouse ? 'approved' : 'pending',
@@ -4262,6 +4279,12 @@ window.changeWarehouseReturnStatus = function (code, nextStatus) {
     Object.assign(item, patch);
     syncItemToStoreShipments(targetCode, patch);
 
+    if (typeof window.applyStatusRuleToShipment === 'function') {
+        try { window.applyStatusRuleToShipment(item, matchedRule); } catch (e) { console.error(e); }
+    } else if (typeof window.applyStatusRulesToShipments === 'function') {
+        try { window.applyStatusRulesToShipments([item]); } catch (e) { console.error(e); }
+    }
+
     saveWarehouseReturnsChanges();
     if (typeof window.refreshWarehouseReturnsUiAfterChange === 'function') {
         window.refreshWarehouseReturnsUiAfterChange();
@@ -4271,7 +4294,6 @@ window.changeWarehouseReturnStatus = function (code, nextStatus) {
         showNotification(`تم تحديث حالة الشحنة ${code} إلى (${nextStatus})`, 'info');
     }
 };
-
 
 function getStatusRulesList() {
     const store = (typeof getwarehouseStore === 'function' ? getwarehouseStore() : null)
