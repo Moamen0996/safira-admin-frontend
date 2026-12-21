@@ -4407,6 +4407,17 @@ function renderWarehouseReturnsTable() {
                 + '<br>' + escapeWarehouseReturnHtml(s.warehouseApprovedBy || s.approvedBy || '') + '</span>'
             : '<button type="button" onclick="approveWarehouseReturn(\'' + safeCodeAttr + '\')" class="whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition">اعتماد</button>';
 
+
+const selectOptionsHtml = getWarehouseReturnSelectOptions(s.status)
+            .map(function (optName) {
+                const safeOpt = escapeWarehouseReturnHtml(optName);
+                const selected = normalizeStatusRuleName(s.status).toLowerCase() === normalizeStatusRuleName(optName).toLowerCase()
+                    ? ' selected'
+                    : '';
+                return '<option value="' + safeOpt + '"' + selected + '>' + safeOpt + '</option>';
+            })
+            .join('');
+        
         return '<tr class="hover:bg-slate-50 ' + (isApproved ? 'bg-emerald-50/40' : '') + '">'
             + '<td class="p-2.5 font-bold whitespace-nowrap">' + safeCodeHtml + '</td>'
             + '<td class="p-2.5 whitespace-nowrap">' + escapeWarehouseReturnHtml(s.merchant || s.merchantName || '-') + '</td>'
