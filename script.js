@@ -8087,13 +8087,21 @@ async function deleteIncome(id, reason = 'تم حذف الإيراد من سجل
 }
 
 async function deleteExpense(id, reason = 'تم حذف المصروف من سجل الخزينة') {
-    if (!id) return;
+    const targetId = typeof resolveApiEntityId === 'function'
+        ? resolveApiEntityId(id)
+        : String(id ?? '').trim();
+    if (!targetId) return;
+
     const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
     store.expenses = Array.isArray(store.expenses) ? store.expenses : [];
 
-    const targetIndex = store.expenses.findIndex(
-        e => e && String(e._id || e.id) === String(id)
-    );
+    const targetIndex = store.expenses.findIndex(e => {
+        if (!e) return false;
+        const resolved = typeof resolveApiEntityId === 'function'
+            ? resolveApiEntityId(e)
+            : String(e._id || e.id || '').trim();
+        return resolved === targetId || String(e._id || '') === targetId || String(e.id || '') === targetId;
+    });
     if (targetIndex === -1) return;
 
     const removedItem = {
@@ -8107,26 +8115,25 @@ async function deleteExpense(id, reason = 'تم حذف المصروف من سج�
 
     store.expenses.splice(targetIndex, 1);
 
-    if (typeof saveData === 'function') {
-        saveData(store);
+    try {
+        if (typeof saveData === 'function') saveData(store);
+        else if (typeof saveAppData === 'function') saveAppData(store);
+    } catch (e) {
+        console.error('Local finance delete save error:', e);
     }
 
     if (typeof renderFinancePage === 'function') {
         renderFinancePage();
     }
 
-    if (typeof renderSoftDeleteData === 'function') {
-        renderSoftDeleteData();
-    }
-
-    notifyCourierFinance("تم نقل المصروف إلى سجل المحذوفات الناعمة", "success");
-
     try {
-        const apiBase = resolveCourierFinanceApiBase();
-        const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
-        const targetId = removedItem._id || removedItem.id;
-        if (targetId) {
-            await fetch(`${endpoint}?id=${encodeURIComponent(targetId)}&type=expenses`, {
+        const apiBase = typeof resolveCourierFinanceApiBase === 'function'
+            ? resolveCourierFinanceApiBase()
+            : '';
+        if (apiBase) {
+            const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+            const typeParam = encodeURIComponent(removedItem.type || 'expenses');
+            await fetch(`${endpoint}?id=${encodeURIComponent(targetId)}&type=${typeParam}`, {
                 method: 'DELETE'
             }).catch(() => null);
         }
@@ -8134,7 +8141,6 @@ async function deleteExpense(id, reason = 'تم حذف المصروف من سج�
         console.log('Cloud finance delete note:', e);
     }
 }
-
 window.deleteIncome = deleteIncome;
 window.deleteExpense = deleteExpense;
 
