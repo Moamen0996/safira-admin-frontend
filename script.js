@@ -6215,6 +6215,15 @@ function getWarehouseReturns() {
     return list;
 }
 
+function getWarehouseReturnsRawList() {
+    const store = typeof getwarehouseStore === 'function'
+        ? getwarehouseStore()
+        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+    const list = Array.isArray(store?.shipments) ? store.shipments : [];
+    return list.filter(s => s && !s.isDeleted);
+}
+
+
 function getWarehouseReturnsSourceList() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     if (typeof getWarehouseReturns === 'function') {
