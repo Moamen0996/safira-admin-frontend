@@ -1619,21 +1619,36 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
         appendShipmentLifecycleEvent(s, 'تغيير الحالة', actor, { from: oldStatus, to: newStatus, note: reason });
     }
 
-    // حفظ سحابي لو موجود
-   // حفظ سحابي لو موجود //
+  // حفظ سحابي لو موجود
         try {
             const shipmentId = typeof resolveApiEntityId === 'function'
                 ? resolveApiEntityId(s, s.code || s.waybill || '')
                 : String(s._id || s.id || s.code || '').trim();
 
             if (typeof API_BASE_URL !== 'undefined' && shipmentId) {
-                const res = await fetch(`${API_BASE_URL}/shipments/${encodeURIComponent(shipmentId)}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(s)
-                });
-                if (!res.ok) {
-                    console.warn('Shipment PUT failed with status:', res.status);
+                const base = String(API_BASE_URL).replace(/\/+$/, '');
+                let synced = false;
+
+                try {
+                    const res = await fetch(`${base}/shipments/${encodeURIComponent(shipmentId)}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(s)
+                    });
+                    synced = res.ok;
+                    if (!res.ok) {
+                        console.warn('Shipment PUT failed with status:', res.status);
+                    }
+                } catch (_) {
+                    synced = false;
+                }
+
+                if (!synced) {
+                    await fetch(`${base}/shipments-status`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ...s, id: shipmentId })
+                    }).catch(() => null);
                 }
             }
         } catch (e) {}
