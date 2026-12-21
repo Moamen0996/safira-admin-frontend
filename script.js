@@ -2780,10 +2780,10 @@ function openMerchantReturnsHubCard(merchantName) {
 }
 window.openMerchantReturnsHubCard = openMerchantReturnsHubCard;
 
-// منع إعادة تحميل الصفحة وتوجيه نماذج الخزينة والإيرادات والمصروفات إلى /api/finance
-document.addEventListener("submit", async function (e) {
+// منع إعادة تحميل الصفحة وتوجيه نماذج الخزينة والإيرادات والمصروفات إلى /api/finance عبر حارس آمن موحد
+document.addEventListener('submit', function (e) {
     const form = e.target;
-    if (!form || !(form instanceof HTMLFormElement)) return;
+    if (!(form instanceof HTMLFormElement)) return;
 
     const formId = (form.id || '').toLowerCase();
     const formAction = (form.action || '').toLowerCase();
@@ -2794,53 +2794,81 @@ document.addEventListener("submit", async function (e) {
         formId.includes('treasury') ||
         formAction.includes('revenue') ||
         formAction.includes('expense') ||
-        form.closest('#treasury') ||
-        form.closest('.treasury-section');
+        Boolean(form.closest('#treasury') || form.closest('.treasury-section'));
 
     if (!isTreasuryForm) return;
 
     e.preventDefault();
 
     if (typeof hasPermission === 'function' && !hasPermission('settle')) {
-        if (typeof showNotification === 'function') {
-            showNotification('ليس لديك صلاحية تنفيذ العمليات المالية في الخزينة', 'error');
-        } else {
-            alert('ليس لديك صلاحية تنفيذ العمليات المالية في الخزينة');
-        }
+        const msg = 'ليس لديك صلاحية تنفيذ العمليات المالية في الخزينة';
+        if (typeof showNotification === 'function') showNotification(msg, 'error');
+        else alert(msg);
         return;
     }
 
-    const formData = new FormData(form);
-    const data = Object.fromEntries(formData.entries());
+    const submitHandler = async (currentForm) => {
+        if (currentForm.dataset.treasurySubmitting === '1') return;
+        currentForm.dataset.treasurySubmitting = '1';
 
-    const isExpense = formId.includes('expense') || formAction.includes('expense') || data.type === 'expenses';
-    const financeType = isExpense ? 'expenses' : 'revenues';
+        try {
+            const formData = new FormData(currentForm);
+            const data = Object.fromEntries(formData.entries());
 
-    const payload = {
-        ...data,
-        type: financeType,
-        createdAt: data.createdAt || new Date().toISOString()
-    };
+            const isExpense = Boolean(
+                currentForm.closest('#addExpenseModal') ||
+                /expense/i.test(currentForm.id || '') ||
+                data.type === 'expenses' ||
+                data.type === 'expense'
+            );
 
-    const rawBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL)
-        ? String(API_BASE_URL)
-        : 'https://safira-logistic.vercel.app/api';
-    const apiBase = rawBase.replace(/\/+$/, '');
-    const financeEndpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+            const amount = parseFloat(data.amount ?? data.value ?? data.price ?? 0);
+            const title = String(data.title || data.name || data.desc || data.description || '').trim();
 
-    try {
-        const response = await fetch(financeEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
+            if (!title || Number.isNaN(amount) || amount <= 0) {
+                const msg = 'من فضلك أدخل البيان والمبلغ بشكل صحيح';
+                if (typeof showNotification === 'function') showNotification(msg, 'error');
+                else alert(msg);
+                return;
+            }
 
-        if (response.ok) {
+            const payload = {
+                ...data,
+                type: isExpense ? 'expenses' : 'revenues',
+                title,
+                amount,
+                category: data.category || data.type || (isExpense ? 'تشغيلي' : 'ارباح'),
+                date: data.date || new Date().toISOString().slice(0, 10),
+                createdAt: data.createdAt || new Date().toISOString()
+            };
+
+            const apiBase = typeof getBlockApiBase === 'function'
+                ? getBlockApiBase()
+                : (typeof resolveCourierFinanceApiBase === 'function'
+                    ? resolveCourierFinanceApiBase()
+                    : String(window.API_BASE_URL || window.API_URL || 'https://safira-logistic.vercel.app/api').replace(/\/+$/, ''));
+            const endpoint = apiBase.endsWith('/api') ? `${apiBase}/finance` : `${apiBase}/api/finance`;
+
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                const errText = await response.text().catch(() => '');
+                console.error('Finance POST failed:', response.status, errText);
+                alert('فشل حفظ البيانات في السحابة');
+                return;
+            }
+
             const savedRecord = await response.json().catch(() => payload);
             const store = window.appData || (typeof appData !== 'undefined' ? appData : null);
             if (store) {
-                store.finance = Array.isArray(store.finance) ? store.finance : [];
-                store.finance.unshift(savedRecord && typeof savedRecord === 'object' ? (savedRecord.data || savedRecord) : payload);
+                const record = savedRecord && typeof savedRecord === 'object' ? (savedRecord.data || savedRecord) : payload;
+                const listKey = isExpense ? 'expenses' : 'incomes';
+                store[listKey] = Array.isArray(store[listKey]) ? store[listKey] : [];
+                store[listKey].unshift(record);
                 try {
                     const cached = JSON.parse(localStorage.getItem('app_shipping_data') || '{}') || {};
                     localStorage.setItem('app_shipping_data', JSON.stringify({ ...cached, ...store }));
@@ -2850,35 +2878,41 @@ document.addEventListener("submit", async function (e) {
                 }
             }
 
-            form.reset();
+            currentForm.reset();
 
-            // إغلاق المودال إن وُجد (سواء بكلاس .modal أو حاوية fixed inset-0)
-            const modal = form.closest('.modal') || form.closest('[id*="Modal"]') || document.querySelector('.modal:not(.hidden)');
+            const modal = currentForm.closest('#addIncomeModal, #addExpenseModal, #treasuryModal, .modal, [id*="Modal"]');
             if (modal) {
-                if (modal.classList.contains('modal')) {
-                    modal.classList.add('hidden');
-                } else {
-                    modal.remove();
-                }
+                modal.classList.add('hidden');
+                modal.style.display = 'none';
             }
 
-            // إعادة تحميل البيانات سحابياً إذا وُجدت دالة الجلب، وإلا تحديث الصفحة
+            if (typeof showNotification === 'function') {
+                showNotification(isExpense ? 'تم حفظ المصروف بنجاح' : 'تم حفظ الإيراد بنجاح', 'success');
+            }
+
             if (typeof loadFinanceData === 'function') {
                 await loadFinanceData();
-            } else {
-                location.reload();
+            } else if (typeof renderFinancePage === 'function') {
+                await renderFinancePage();
             }
-        } else {
-            const errText = await response.text().catch(() => '');
-            console.error('Finance POST failed:', response.status, errText);
-            alert('فشل حفظ البيانات في السحابة');
+        } catch (error) {
+            console.error('Treasury form submit error:', error);
+            alert('تعذر الاتصال بالخادم، تحقق من الشبكة أو إعدادات CORS');
+        } finally {
+            delete currentForm.dataset.treasurySubmitting;
         }
-    } catch (error) {
-        console.error("Treasury form submit error:", error);
-        alert('تعذر الاتصال بالخادم، تحقق من الشبكة أو إعدادات CORS');
-    }
-});
+    };
 
+    if (typeof bindSafeTreasurySubmit === 'function') {
+        const alreadyBound = form.dataset.safeBound === '1';
+        bindSafeTreasurySubmit(form, submitHandler);
+        if (!alreadyBound) {
+            form.dispatchEvent(new Event('submit', { cancelable: true }));
+        }
+    } else {
+        submitHandler(form);
+    }
+}, true);
 // ==========================================
 // استيراد الإكسيل بقراءة دقيقة للمنطقة والأسعار
 // ==========================================
