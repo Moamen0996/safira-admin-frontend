@@ -4271,6 +4271,72 @@ window.changeWarehouseReturnStatus = function (code, nextStatus) {
         showNotification(`تم تحديث حالة الشحنة ${code} إلى (${nextStatus})`, 'info');
     }
 };
+
+
+function getStatusRulesList() {
+    const store = (typeof getwarehouseStore === 'function' ? getwarehouseStore() : null)
+        || window.appData
+        || (typeof appData !== 'undefined' ? appData : {});
+    const candidates = [
+        store?.statusRules,
+        window.statusRules,
+        window.appData?.statusRules
+    ];
+    const list = candidates.find(Array.isArray) || [];
+    return list.filter(r => r && (r.name || r.status || r.label || r.title));
+}
+
+function normalizeStatusRuleName(val) {
+    return String(val || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .replace(/عند الوصول/g, 'بعد الوصول');
+}
+
+function findMatchingStatusRule(statusName) {
+    const target = normalizeStatusRuleName(statusName).toLowerCase();
+    if (!target) return null;
+    const rules = getStatusRulesList();
+    return rules.find(r => {
+        const raw = r.name || r.status || r.label || r.title || '';
+        return normalizeStatusRuleName(raw).toLowerCase() === target;
+    }) || null;
+}
+
+function getWarehouseReturnSelectOptions(currentStatus) {
+    const fallbackStatuses = [
+        'رفض الاستلام',
+        'مرتجع',
+        'تهرب عند الوصول',
+        'تعذر الوصول',
+        'مؤجل 7 ايام',
+        'تم التسليم',
+        'في المخزن'
+    ];
+    const rules = getStatusRulesList();
+    const ruleNames = rules
+        .filter(r => r.showToCourier !== false)
+        .map(r => String(r.name || r.status || r.label || r.title || '').trim())
+        .filter(Boolean);
+
+    const merged = [];
+    const seen = new Set();
+    const pushUnique = (name) => {
+        const clean = String(name || '').trim();
+        if (!clean) return;
+        const key = normalizeStatusRuleName(clean).toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        merged.push(clean);
+    };
+
+    (ruleNames.length ? ruleNames : fallbackStatuses).forEach(pushUnique);
+    if (currentStatus) pushUnique(currentStatus);
+
+    return merged;
+}
+
+
 // ====== جدول اعتماد المرتجع من المندوب - جديد ======
 function renderWarehouseReturnsTable() {
     const el = document.getElementById('warehouseReturnsTable');
