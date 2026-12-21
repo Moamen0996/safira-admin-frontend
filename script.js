@@ -4328,85 +4328,227 @@ function populateBulkCourierDropdown() {
 }
 window.populateBulkCourierDropdown = populateBulkCourierDropdown;
 
-function renderWarehouseTables() {
-    const upperTableBody = document.getElementById('logisticDistributionTableBody') || document.getElementById('logistic-distribution-table-body');
-    if (!upperTableBody) return;
+function getStatusRuleMeta(statusName, store) {
+    const key = String(statusName || '').trim();
+    if (!key) return null;
 
-    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
-    let shipments = (store && Array.isArray(store.shipments)) ? store.shipments : (window.allShipments || []);
+    if (typeof window.getStatusRule === 'function') {
+        const rule = window.getStatusRule(key);
+        if (rule && typeof rule === 'object') return rule;
+    }
 
-    // 🚀 الفلتر القاطع: استبعاد الشحنات المحذوفة أو الخارجة مع المندوب أو المنتهية أو المرتجعة فقط
-    shipments = shipments.filter(s => {
+    const rulesSource =
+        store?.statusRules ||
+        window.appData?.statusRules ||
+        (typeof statusRules !== 'undefined' ? statusRules : null);
+
+    if (Array.isArray(rulesSource)) {
+        return rulesSource.find(r => r && String(r.name || r.status || r.label || '').trim() === key) || null;
+    }
+    if (rulesSource && typeof rulesSource === 'object') {
+        return rulesSource[key] || null;
+    }
+    return null;
+}
+
+function getEligibleDistributionShipments(allShipments, mode = 'distribution') {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const blockedCommon = new Set([
+        'مرتجع',
+        'رفض الاستلام',
+        'ملغي',
+        'تم التسليم',
+        'مع المندوب',
+        'with-courier',
+        'جاري التوصيل'
+    ]);
+
+    return (Array.isArray(allShipments) ? allShipments : []).filter(s => {
         if (!s || s.isDeleted) return false;
+
         const st = String(s.status || '').trim();
-        if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل' || st === 'تم التسليم') return false;
-        if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') return false;
+        const rule = getStatusRuleMeta(st, store);
+
+        // 1) لو الرول معرّفة صراحةً، احترم أعلامها أولاً
+        if (rule) {
+            if (rule.blockDistribution === true || rule.isFinal === true || rule.isTerminal === true) {
+                return false;
+            }
+            if (rule.isReturn === true || rule.isCancelled === true || rule.isDelivered === true) {
+                return false;
+            }
+            if (mode === 'distribution' && (rule.blockInDistribution === true || rule.requiresApproval === true)) {
+                return false;
+            }
+            if (mode === 'warehouse' && rule.blockInWarehouse === true) {
+                return false;
+            }
+        } else if (blockedCommon.has(st)) {
+            // 2) fallback للحالات القديمة لو مفيش رول مسجلة لها
+            return false;
+        }
+
+        if (mode === 'distribution') {
+            if (!rule && st === 'تم الاعتماد') return false;
+            if (s.courierAssigned || s.courier || s.deliveryAgent) return false;
+        }
+
         return true;
     });
+}
 
-    const couriersList = getWarehouseCouriers();
+function renderShipmentsTableBody(tableBody, shipments, couriersList, mode) {
+    const esc = (v) => (typeof escapeHtmlText === 'function' ? escapeHtmlText(v) : String(v ?? ''));
 
-    if (!shipments || shipments.length === 0) {
-        upperTableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">لا توجد شحنات متاحة في المخزن حالياً</td></tr>`;
-        const c0 = document.getElementById('statTotalCount'); if (c0) c0.textContent = '0';
-        const a0 = document.getElementById('statTotalAmount'); if (a0) a0.textContent = '0 ج.م';
-        populateBulkCourierDropdown();
+    if (!shipments.length) {
+        const emptyText =
+            mode === 'distribution'
+                ? 'لا توجد شحنات متاحة في المخزون للتوزيع اللوجستي حالياً'
+                : 'لا توجد شحنات متاحة في المخزن حالياً';
+        tableBody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400 text-xs font-bold">${esc(emptyText)}</td></tr>`;
+
+        const c0 = document.getElementById('statTotalCount');
+        const a0 = document.getElementById('statTotalAmount');
+        if (c0) c0.textContent = '0';
+        if (a0) a0.textContent = '0 ج.م';
+
+        if (typeof populateBulkCourierDropdown === 'function') populateBulkCourierDropdown();
+        if (typeof updateSelectionStats === 'function') updateSelectionStats();
         return;
     }
 
-    upperTableBody.innerHTML = shipments.map((s) => {
-        const sid = s.id || s._id || s.waybill;
+    const checkboxClass = mode === 'warehouse'
+        ? 'warehouse-checkbox shipment-row-checkbox'
+        : 'shipment-row-checkbox';
+    const checkboxHandler = mode === 'warehouse'
+        ? 'updateSelectedWarehouseTotals()'
+        : "if(typeof updateSelectionStats==='function')updateSelectionStats()";
+
+    tableBody.innerHTML = shipments.map(s => {
+        const sid = String(s.id || s._id || s.waybill || '');
         const waybill = s.waybill || s.code || s.id || s._id || '-';
-        const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
+        const addedTime = s.addedAt
+            ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })
+            : (s.date || 'اليوم');
         const addedByWho = s.addedBy || 'التاجر / الإدارة';
-        const merchantName = getShipmentMerchantName(s);
+        const merchantName = typeof getShipmentMerchantName === 'function'
+            ? getShipmentMerchantName(s)
+            : (s.merchant?.name || s.merchant || s.store || '-');
         const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
         const notesVal = s.notes || s.note || s.remarks || '-';
-        const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? 50;
-        const amountVal = s.amount || s.cod || s.cost || s.total || 0;
+        const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? s.merchantShipping ?? s.shipCost ?? 50;
+        const amountVal = Number(s.amount ?? s.cod ?? s.cost ?? s.total ?? 0) || 0;
+
+        const assignFn = mode === 'warehouse' && typeof assignSingleCourier === 'function'
+            ? 'assignSingleCourier'
+            : 'transferSingleShipment';
 
         return `
         <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-            <td class="p-3 text-center"><input type="checkbox" class="warehouse-checkbox shipment-row-checkbox" value="${escapeHtmlText(sid)}" onchange="updateSelectedWarehouseTotals()"></td>
-            <td class="p-3 font-mono font-bold text-slate-800">${escapeHtmlText(waybill)}<br><span class="text-[10px] text-slate-400">إضافة: ${escapeHtmlText(addedTime)}</span><br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${escapeHtmlText(addedByWho)}</span></td>
-            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(merchantName)}</td>
-            <td class="p-3">
-                <div class="font-bold text-slate-800">${escapeHtmlText(s.customer || s.customerName || s.recipientName || '-')}</div>
-                <div class="text-[11px] text-slate-500">📞 ${escapeHtmlText(s.phone || s.customerPhone || '-')} | 📍 ${escapeHtmlText(s.city || 'القاهرة')}</div>
-                <div class="text-[11px] text-slate-700 font-semibold">${escapeHtmlText(detailedAddr)}</div>
+            <td class="p-3 text-center">
+                <input type="checkbox" class="${checkboxClass}" value="${esc(sid)}" onchange="${checkboxHandler}">
             </td>
-            <td class="p-3 font-black text-emerald-600">${escapeHtmlText(amountVal)} ج.م</td>
-            <td class="p-3 font-bold text-slate-700">${escapeHtmlText(mShipVal)} ج.م</td>
-            <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${escapeHtmlText(notesVal)}</div></td>
+            <td class="p-3 font-mono font-bold text-slate-800">
+                ${esc(waybill)}
+                <br><span class="text-[10px] text-slate-400">إضافة: ${esc(addedTime)}</span>
+                <br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${esc(addedByWho)}</span>
+            </td>
+            <td class="p-3 font-bold text-slate-700">${esc(merchantName)}</td>
             <td class="p-3">
-                <select class="form-select border border-slate-300 rounded-lg p-1.5 text-xs courier-assign-select w-full" id="courier-assign-${escapeHtmlText(sid)}">
+                <div class="font-bold text-slate-900">${esc(s.customer || s.customerName || s.recipientName || '-')}</div>
+                <div class="text-[11px] text-slate-500">📞 ${esc(s.phone || s.customerPhone || '-')} | 📍 ${esc(s.city || s.governorate || 'القاهرة')}</div>
+                <div class="text-[11px] text-slate-700 font-semibold">${esc(detailedAddr)}</div>
+            </td>
+            <td class="p-3 font-black text-emerald-600">${esc(amountVal)} ج.م</td>
+            <td class="p-3 font-bold text-slate-700">${esc(mShipVal)} ج.م</td>
+            <td class="p-3 max-w-[160px]">
+                <div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${esc(notesVal)}</div>
+            </td>
+            <td class="p-3">
+                <select id="courier-assign-${esc(sid)}" class="form-select courier-assign-select bg-slate-50 border border-slate-300 rounded-lg text-xs p-1.5 font-bold text-slate-700 w-full">
                     <option value="">اختر مندوب...</option>
                     ${couriersList.map(c => {
                         const cName = c.name || c.username || '';
-                        return `<option value="${escapeHtmlText(cName)}">${escapeHtmlText(cName)} (${escapeHtmlText(c.phone || '')})</option>`;
+                        const label = c.phone ? `${cName} (${c.phone})` : cName;
+                        return `<option value="${esc(cName)}">${esc(label)}</option>`;
                     }).join('')}
                 </select>
             </td>
             <td class="p-3 text-center">
-                <button type="button" onclick="assignSingleCourier('${escapeHtmlText(sid)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">إسناد</button>
+                <button type="button" data-assign-sid="${esc(sid)}" data-assign-fn="${assignFn}" class="js-assign-courier-btn bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold text-[11px] transition shadow-sm">
+                    إسناد
+                </button>
             </td>
-        </tr>
-    `;
+        </tr>`;
     }).join('');
 
-    const statTotalCount = document.getElementById('statTotalCount');
-    if (statTotalCount) statTotalCount.textContent = shipments.length;
+    tableBody.querySelectorAll('.js-assign-courier-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const sid = btn.getAttribute('data-assign-sid');
+            const fnName = btn.getAttribute('data-assign-fn');
+            if (typeof window[fnName] === 'function') {
+                window[fnName](sid);
+            } else if (typeof transferSingleShipment === 'function') {
+                transferSingleShipment(sid);
+            }
+        });
+    });
 
-    const statTotalAmount = document.getElementById('statTotalAmount');
-    if (statTotalAmount) {
-        const totalAmt = shipments.reduce((sum, s) => sum + (Number(s.amount || s.cod || s.cost || s.total) || 0), 0);
-        statTotalAmount.textContent = totalAmt.toLocaleString() + ' ج.م';
+    const totalAmt = shipments.reduce((sum, s) => sum + (Number(s.amount ?? s.cod ?? s.cost ?? s.total ?? 0) || 0), 0);
+    const cEl = document.getElementById('statTotalCount');
+    const aEl = document.getElementById('statTotalAmount');
+    if (cEl) cEl.textContent = String(shipments.length);
+    if (aEl) aEl.textContent = totalAmt.toLocaleString() + ' ج.م';
+
+    if (typeof populateBulkCourierDropdown === 'function') {
+        populateBulkCourierDropdown();
+    } else {
+        const bulkSelect = document.getElementById('bulkCourierSelect');
+        if (bulkSelect) {
+            bulkSelect.innerHTML =
+                `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
+                couriersList.map(c => {
+                    const cName = c.name || c.username || '';
+                    return `<option value="${esc(cName)}">${esc(cName)} (${esc(c.phone || '')})</option>`;
+                }).join('');
+        }
     }
 
-    populateBulkCourierDropdown();
+    if (typeof updateSelectionStats === 'function') updateSelectionStats();
 }
+
+function renderLogisticDistributionTable() {
+    const tableBody = document.getElementById('logistic-distribution-table-body')
+        || document.getElementById('logisticDistributionTableBody');
+    if (!tableBody) return;
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const shipments = getEligibleDistributionShipments(store.shipments, 'distribution');
+    const couriersList = typeof getWarehouseCouriers === 'function'
+        ? getWarehouseCouriers()
+        : (Array.isArray(store.couriers) ? store.couriers : []);
+
+    renderShipmentsTableBody(tableBody, shipments, couriersList, 'distribution');
+}
+
+function renderWarehouseTables() {
+    const tableBody = document.getElementById('logisticDistributionTableBody')
+        || document.getElementById('logistic-distribution-table-body');
+    if (!tableBody) return;
+
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData || {});
+    const rawShipments = Array.isArray(store.shipments) ? store.shipments : (window.allShipments || []);
+    const shipments = getEligibleDistributionShipments(rawShipments, 'warehouse');
+    const couriersList = typeof getWarehouseCouriers === 'function'
+        ? getWarehouseCouriers()
+        : (Array.isArray(store.couriers) ? store.couriers : []);
+
+    renderShipmentsTableBody(tableBody, shipments, couriersList, 'warehouse');
+}
+
+window.renderLogisticDistributionTable = renderLogisticDistributionTable;
 window.renderWarehouseTables = renderWarehouseTables;
-window.renderLogisticDistributionTable = renderWarehouseTables;
+
 
 // ==========================================
 // دوال البحث والفلترة الذكية لشحنات المخزن
