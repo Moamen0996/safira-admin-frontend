@@ -7781,6 +7781,17 @@ function getSettlementsScopeUrl(apiBase, id = '') {
     return `${financeUrl}?${params.toString()}`;
 }
 
+function resolveApiEntityId(recordOrId, fallbackCode = '') {
+    if (recordOrId && typeof recordOrId === 'object') {
+        const candidates = [recordOrId._id, recordOrId.id, recordOrId.financeId, recordOrId.recordId];
+        const found = candidates.find(v => v !== undefined && v !== null && String(v).trim() !== '');
+        if (found !== undefined) return String(found).trim();
+        return fallbackCode ? String(fallbackCode).trim() : '';
+    }
+    const clean = String(recordOrId ?? '').trim();
+    return clean || (fallbackCode ? String(fallbackCode).trim() : '');
+}
+
 async function renderFinancePage() {
     if (typeof ensureAppDataStructure === 'function') {
         ensureAppDataStructure();
