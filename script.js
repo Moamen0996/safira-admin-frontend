@@ -1583,13 +1583,18 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
 
     const oldStatus = s.status || '';
     const actor = (typeof getCurrentUserName === 'function') ? getCurrentUserName() : 'الإدارة';
+    const nowIso = new Date().toISOString();
 
     s.status = newStatus;
     s.statusReason = reason;
     s.statusNote = reason;
+    s.reason = reason;
+    s.notes = reason;
+    s.note = reason;
+
     if (newStatus === 'مرتجع' || newStatus === 'رفض الاستلام') {
         s.returnReason = reason;
-        s.returnDate = new Date().toISOString();
+        s.returnDate = nowIso;
     }
     if (newStatus === 'تم التسليم') {
         s.customerFeedback = reason;
@@ -1606,69 +1611,78 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     }
 
     if (!Array.isArray(s.history)) s.history = [];
-    s.history.push({
-        date: new Date().toISOString(),
+    const historyEntry = {
+        date: nowIso,
         action: 'تغيير الحالة',
         from: oldStatus,
         to: newStatus,
         by: actor,
         note: reason
-    });
+    };
+    s.history.push(historyEntry);
 
     if (typeof appendShipmentLifecycleEvent === 'function') {
         appendShipmentLifecycleEvent(s, 'تغيير الحالة', actor, { from: oldStatus, to: newStatus, note: reason });
     }
 
- // حفظ سحابي لو موجود (مع مسار احتياطي لـ shipments-status)
-        let cloudSaved = false;
-        let cloudMode = 'none';
-        try {
-            const shipmentId = typeof resolveApiEntityId === 'function'
-                ? resolveApiEntityId(s, s.code || s.waybill || '')
-                : String(s._id || s.id || s.code || '').trim();
+    const lifecycleHistory = Array.isArray(s.lifecycleHistory) && s.lifecycleHistory.length > 0
+        ? s.lifecycleHistory
+        : s.history;
 
-            if (typeof API_BASE_URL !== 'undefined' && shipmentId) {
-                const base = String(API_BASE_URL).replace(/\/+$/, '');
-                const payload = {
-                    ...s,
-                    id: shipmentId,
-                    _id: s._id || shipmentId
-                };
+    // حفظ سحابي لو موجود (مع مسار احتياطي لـ shipments-status)
+    let cloudSaved = false;
+    let cloudMode = 'none';
+    try {
+        const resolvedId = typeof resolveApiEntityId === 'function'
+            ? resolveApiEntityId(s, s.code || s.waybill || '')
+            : String(s._id || s.id || s.code || '').trim();
 
-                try {
-                    const putRes = await fetch(`${base}/shipments/${encodeURIComponent(shipmentId)}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(s)
-                    });
-                    if (putRes.ok) {
-                        cloudSaved = true;
-                        cloudMode = 'put';
-                    } else {
-                        console.warn('Shipment PUT failed with status:', putRes.status);
-                    }
-                } catch (putErr) {
-                    console.warn('Shipment PUT error:', putErr);
+        if (typeof API_BASE_URL !== 'undefined' && resolvedId) {
+            const base = String(API_BASE_URL).replace(/\/+$/, '');
+            const payload = {
+                ...s,
+                id: resolvedId,
+                _id: s._id || resolvedId,
+                reason,
+                notes: reason,
+                note: reason,
+                lifecycleHistory
+            };
+
+            try {
+                const putRes = await fetch(`${base}/shipments/${encodeURIComponent(resolvedId)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (putRes.ok) {
+                    cloudSaved = true;
+                    cloudMode = 'put';
+                } else {
+                    console.warn('Shipment PUT failed with status:', putRes.status);
                 }
+            } catch (putErr) {
+                console.warn('Shipment PUT error:', putErr);
+            }
 
-                if (!cloudSaved) {
-                    const statusRes = await fetch(`${base}/shipments-status`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    if (statusRes.ok) {
-                        cloudSaved = true;
-                        cloudMode = 'status-fallback';
-                    } else {
-                        console.warn('Shipment status sync failed:', statusRes.status);
-                    }
+            if (!cloudSaved) {
+                const statusRes = await fetch(`${base}/shipments-status`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (statusRes.ok) {
+                    cloudSaved = true;
+                    cloudMode = 'status-fallback';
+                } else {
+                    console.warn('Shipment status sync failed:', statusRes.status);
                 }
             }
-        } catch (e) {
-            cloudSaved = false;
-            console.warn('Shipment cloud sync error:', e);
         }
+    } catch (e) {
+        cloudSaved = false;
+        console.warn('Shipment cloud sync error:', e);
+    }
 
     try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
     if (typeof saveData === 'function') {
