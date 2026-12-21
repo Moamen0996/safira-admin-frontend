@@ -8125,19 +8125,58 @@ window.deleteIncome = deleteIncome;
 window.deleteExpense = deleteExpense;
 
 function getSoftDeletedFinanceIds() {
+    const ids = new Set();
+    const addEntry = (entry) => {
+        if (!entry) return;
+        if (typeof entry === 'string' || typeof entry === 'number') {
+            const clean = String(entry).trim();
+            if (clean) ids.add(clean);
+            return;
+        }
+        [entry._id, entry.id, entry.financeId, entry.recordId].forEach((val) => {
+            if (val === undefined || val === null) return;
+            const clean = String(val).trim();
+            if (clean) ids.add(clean);
+        });
+    };
+
     try {
-        const raw = localStorage.getItem('safira_deleted_finance') || '[]';
-        const list = JSON.parse(raw);
-        if (!Array.isArray(list)) return new Set();
-        return new Set(
-            list.flatMap(item => [item && item._id, item && item.id].filter(Boolean).map(String))
-        );
-    } catch {
-        return new Set();
+        if (typeof getAllSoftDeletedForCategory === 'function') {
+            const archived = getAllSoftDeletedForCategory('finance');
+            if (Array.isArray(archived)) archived.forEach(addEntry);
+        }
+    } catch (err) {
+        console.error('Error reading archived finance items:', err);
     }
+
+    const legacyKeys = [
+        'safira_deleted_finance',
+        'safira_deleted_incomes',
+        'safira_deleted_expenses',
+        'deleted_finance',
+        'deletedFinance'
+    ];
+
+    legacyKeys.forEach((key) => {
+        try {
+            const raw = localStorage.getItem(key);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                parsed.forEach(addEntry);
+            } else if (parsed && typeof parsed === 'object') {
+                Object.entries(parsed).forEach(([k, v]) => {
+                    if (v) addEntry(k);
+                });
+            }
+        } catch (err) {
+            console.error('Error reading finance delete key:', key, err);
+        }
+    });
+
+    return ids;
 }
 window.getSoftDeletedFinanceIds = getSoftDeletedFinanceIds;
-
 function getBlockStore() {
     if (typeof window !== 'undefined' && window.appData) return window.appData;
     if (typeof appData !== 'undefined' && appData) return appData;
