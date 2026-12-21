@@ -1620,15 +1620,24 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     }
 
     // حفظ سحابي لو موجود
-    try {
-        if (typeof API_BASE_URL !== 'undefined' && (s._id || s.id)) {
-            await fetch(`${API_BASE_URL}/shipments/${encodeURIComponent(s._id || s.id)}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(s)
-            });
-        }
-    } catch (e) {}
+   // حفظ سحابي لو موجود //
+        try {
+            const shipmentId = typeof resolveApiEntityId === 'function'
+                ? resolveApiEntityId(s, s.code || s.waybill || '')
+                : String(s._id || s.id || s.code || '').trim();
+
+            if (typeof API_BASE_URL !== 'undefined' && shipmentId) {
+                const res = await fetch(`${API_BASE_URL}/shipments/${encodeURIComponent(shipmentId)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(s)
+                });
+                if (!res.ok) {
+                    console.warn('Shipment PUT failed with status:', res.status);
+                }
+            }
+        } catch (e) {}
+    
 
     try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
     if (typeof saveData === 'function') {
