@@ -28,6 +28,7 @@ let currentSelectedMerchantId = null;
 let deletingShipmentId = null;
 let currentTab = 'overview';
 let myChartInstance = null;
+let __safiraSyncPromise = null;
 
 window.appData = window.appData || {
     users: {
@@ -73,6 +74,40 @@ window.onload = async function () {
     // 3. التحقق من حالة تسجيل الدخول (بدون إعادة جلب السحابة مرة تانية)
     checkLoginState(false);
 };
+
+async function runLockedCloudSync(fetcher) {
+    if (__safiraSyncPromise) return __safiraSyncPromise;
+    __safiraSyncPromise = (async () => {
+        try {
+            return await fetcher();
+        } finally {
+            __safiraSyncPromise = null;
+        }
+    })();
+    return __safiraSyncPromise;
+}
+
+function bindSafeTreasurySubmit(form, handler) {
+    if (!form || form.dataset.safeBound === '1') return;
+    form.dataset.safeBound = '1';
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (form.dataset.submitting === '1') return;
+
+        form.dataset.submitting = '1';
+        const btns = Array.from(form.querySelectorAll('button[type="submit"], .save-treasury-btn'));
+        btns.forEach(b => { b.disabled = true; b.style.pointerEvents = 'none'; });
+
+        try {
+            await handler(form, e);
+        } finally {
+            delete form.dataset.submitting;
+            btns.forEach(b => { b.disabled = false; b.style.pointerEvents = ''; });
+        }
+    });
+}
+
 
 function getCurrentUserName() {
     if (typeof currentUser !== 'undefined' && currentUser) {
