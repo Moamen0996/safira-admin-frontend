@@ -7794,6 +7794,9 @@ async function renderFinancePage() {
         store.incomes = (Array.isArray(store.incomes) ? store.incomes : []).filter(
             item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
         );
+        store.revenues = (Array.isArray(store.revenues) ? store.revenues : []).filter(
+    item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
+);
         store.expenses = (Array.isArray(store.expenses) ? store.expenses : []).filter(
             item => !deletedIds.has(String((item && item._id) || '')) && !deletedIds.has(String((item && item.id) || ''))
         );
