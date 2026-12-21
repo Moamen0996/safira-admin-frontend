@@ -87,6 +87,31 @@ async function runLockedCloudSync(fetcher) {
     return __safiraSyncPromise;
 }
 
+if (!window.__safiraCloudSyncWrapped && typeof runLockedCloudSync === 'function') {
+    window.__safiraCloudSyncWrapped = true;
+
+    const __rawLoadCloudData = typeof window.loadCloudData === 'function'
+        ? window.loadCloudData.bind(window)
+        : (typeof loadCloudData === 'function' ? loadCloudData : null);
+
+    const __rawLoadRatesSmartly = typeof window.loadRatesSmartly === 'function'
+        ? window.loadRatesSmartly.bind(window)
+        : (typeof loadRatesSmartly === 'function' ? loadRatesSmartly : null);
+
+    if (__rawLoadCloudData) {
+        window.loadCloudData = function (force = false, ...args) {
+            return runLockedCloudSync(() => __rawLoadCloudData(force, ...args));
+        };
+    }
+
+    if (__rawLoadRatesSmartly) {
+        window.loadRatesSmartly = function (...args) {
+            return runLockedCloudSync(() => __rawLoadRatesSmartly(...args));
+        };
+    }
+}
+
+
 function bindSafeTreasurySubmit(form, handler) {
     if (!form || form.dataset.safeBound === '1') return;
     form.dataset.safeBound = '1';
