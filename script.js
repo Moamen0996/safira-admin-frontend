@@ -5979,63 +5979,118 @@ function getWarehouseReturnsSourceList() {
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
-function approveWarehouseReturn(codeOrId) {
-    if (typeof hasPermission === 'function' && !hasPermission('warehouse_approve')) {
+window.approveWarehouseReturn = async function (codeOrId) {
+    const targetKey = String(codeOrId ?? '').trim();
+    if (!targetKey) return;
+
+    // 1) تحقق صلاحية بديل آمن (يحترم hasPermission لو كانت موجودة ولا يعتمد على ROLE_PERMISSION_PRESETS)
+    const currentUser =
+        window.currentUser ||
+        window.appData?.currentUser ||
+        JSON.parse(localStorage.getItem('safira_current_user') || 'null') ||
+        {};
+    const role = String(currentUser.role || currentUser.userRole || '').toLowerCase();
+    const perms = Array.isArray(currentUser.permissions) ? currentUser.permissions : [];
+
+    const canApprove =
+        typeof window.hasWarehouseApprovePermission === 'function'
+            ? Boolean(window.hasWarehouseApprovePermission(currentUser))
+            : typeof hasPermission === 'function'
+                ? Boolean(hasPermission('warehouse_approve')) ||
+                  ['owner', 'admin', 'manager', 'warehouse', 'warehouse_manager'].includes(role) ||
+                  perms.includes('*')
+                : !role ||
+                  ['owner', 'admin', 'manager', 'warehouse', 'warehouse_manager'].includes(role) ||
+                  perms.includes('warehouse_approve') ||
+                  perms.includes('*');
+
+    if (!canApprove) {
         if (typeof showNotification === 'function') {
-            showNotification('ليس لديك صلاحية اعتماد مرتجعات المخزن', 'error');
+            showNotification('لا تملك صلاحية اعتماد مرتجعات المخزن', 'error');
         }
         return;
     }
 
-    const store = getWarehouseStore();
-    if (!store || !Array.isArray(store.shipments)) return;
+    // 2) بحث عن المرتجع من المخزن أولاً ثم من store.shipments / window.appData.shipments
+    const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
+    const sourceList =
+        typeof getWarehouseReturnsSourceList === 'function'
+            ? getWarehouseReturnsSourceList()
+            : [];
+    const fallbackList = Array.isArray(store?.shipments)
+        ? store.shipments
+        : Array.isArray(window.appData?.shipments)
+            ? window.appData.shipments
+            : [];
 
-    const targetKey = String(codeOrId ?? '').trim();
-    if (!targetKey) return;
+    const matchFn = (s) =>
+        s &&
+        !s.isDeleted &&
+        [s.code, s.id, s._id, s.waybill]
+            .filter((v) => v !== undefined && v !== null)
+            .some((v) => String(v).trim() === targetKey);
 
-    const s = store.shipments.find(function (x) {
-        return x && !x.isDeleted && String(x.code || x.id || '').trim() === targetKey;
-    });
-    if (!s) return;
-
-    const nowIso = new Date().toISOString();
-    const actor = typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن';
-
-    s.warehouseApproved = true;
-    s.warehouseReturnStatus = 'approved';
-    s.warehouseApprovedAt = nowIso;
-    s.warehouseReceivedAt = nowIso;
-    s.warehouseApprovedBy = actor;
-    s.status = 'في المخزن';
-
-    if (typeof appendShipmentLifecycleEvent === 'function') {
-        appendShipmentLifecycleEvent(s, 'warehouse_return_approved', actor, { status: 'في المخزن' });
+    const item = sourceList.find(matchFn) || fallbackList.find(matchFn);
+    if (!item) {
+        if (typeof showNotification === 'function') {
+            showNotification(`تعذر العثور على المرتجع ${targetKey}`, 'warning');
+        }
+        return;
     }
 
-    if (typeof saveDataSafe === 'function') {
+    if (item.warehouseApproved === true && item.warehouseReturnStatus === 'approved') {
+        if (typeof showNotification === 'function') {
+            showNotification(`المرتجع ${targetKey} معتمد مسبقاً`, 'info');
+        }
+        return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor =
+        typeof getWarehouseReturnApproverName === 'function'
+            ? getWarehouseReturnApproverName()
+            : typeof getCurrentUserName === 'function'
+                ? getCurrentUserName()
+                : currentUser.name || currentUser.username || 'المخزن';
+
+    const patch = {
+        warehouseApproved: true,
+        warehouseReturnStatus: 'approved',
+        warehouseApprovedAt: nowIso,
+        warehouseReceivedAt: nowIso,
+        warehouseApprovedBy: actor,
+        status: 'في المخزن'
+    };
+
+    Object.assign(item, patch);
+
+    if (typeof syncItemToStoreShipments === 'function') {
+        syncItemToStoreShipments(targetKey, patch);
+    }
+
+    if (typeof appendShipmentLifecycleEvent === 'function') {
+        appendShipmentLifecycleEvent(item, 'warehouse_return_approved', actor, { status: 'في المخزن' });
+    }
+
+    if (typeof saveWarehouseReturnsChanges === 'function') {
+        await saveWarehouseReturnsChanges();
+    } else if (typeof saveDataSafe === 'function') {
         saveDataSafe();
     } else if (typeof saveData === 'function') {
         saveData(store);
     }
 
-    if (typeof renderWarehouseReturns === 'function') {
-        renderWarehouseReturns();
+    if (typeof refreshWarehouseReturnsUiAfterChange === 'function') {
+        refreshWarehouseReturnsUiAfterChange();
+    } else {
+        if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
+        if (typeof renderWarehouseReturnsTable === 'function') renderWarehouseReturnsTable();
     }
-    if (typeof renderWarehouseReturnsTable === 'function') {
-        renderWarehouseReturnsTable();
+
+    if (typeof showNotification === 'function') {
+        showNotification(`تم اعتماد المرتجع ${targetKey} بنجاح`, 'success');
     }
-}
-window.approveWarehouseReturn = approveWarehouseReturn;
-
-if (!window.__safiraWarehouseReturnsDomReady) {
-    window.__safiraWarehouseReturnsDomReady = true;
-    document.addEventListener('DOMContentLoaded', function () {
-        if (typeof renderWarehouseReturns === 'function') {
-            renderWarehouseReturns();
-        }
-    });
-}
-
+};
 // ==========================================
 // نظام سجل المحذوفات الناعمة (الأرشيف الشامل)
 // ==========================================
