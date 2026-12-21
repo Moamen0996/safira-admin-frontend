@@ -87,29 +87,7 @@ async function runLockedCloudSync(fetcher) {
     return __safiraSyncPromise;
 }
 
-if (!window.__safiraCloudSyncWrapped && typeof runLockedCloudSync === 'function') {
-    window.__safiraCloudSyncWrapped = true;
 
-    const __rawLoadCloudData = typeof window.loadCloudData === 'function'
-        ? window.loadCloudData.bind(window)
-        : (typeof loadCloudData === 'function' ? loadCloudData : null);
-
-    const __rawLoadRatesSmartly = typeof window.loadRatesSmartly === 'function'
-        ? window.loadRatesSmartly.bind(window)
-        : (typeof loadRatesSmartly === 'function' ? loadRatesSmartly : null);
-
-    if (__rawLoadCloudData) {
-        window.loadCloudData = function (force = false, ...args) {
-            return runLockedCloudSync(() => __rawLoadCloudData(force, ...args));
-        };
-    }
-
-    if (__rawLoadRatesSmartly) {
-        window.loadRatesSmartly = function (...args) {
-            return runLockedCloudSync(() => __rawLoadRatesSmartly(...args));
-        };
-    }
-}
 
 
 function bindSafeTreasurySubmit(form, handler) {
@@ -2062,6 +2040,39 @@ async function loadRatesSmartly() {
         renderShipmentsTable();
     }
 }
+
+if (!window.__safiraCloudSyncWrapped && typeof runLockedCloudSync === 'function') {
+    window.__safiraCloudSyncWrapped = true;
+
+    const __rawLoadCloudData = typeof loadCloudData === 'function'
+        ? loadCloudData
+        : (typeof window.loadCloudData === 'function' ? window.loadCloudData.bind(window) : null);
+
+    const __rawLoadRatesSmartly = typeof loadRatesSmartly === 'function'
+        ? loadRatesSmartly
+        : (typeof window.loadRatesSmartly === 'function' ? window.loadRatesSmartly.bind(window) : null);
+
+    if (__rawLoadCloudData) {
+        const lockedLoadCloudData = function (force = false, ...args) {
+            return runLockedCloudSync(() => __rawLoadCloudData.apply(this, [force, ...args]));
+        };
+        window.loadCloudData = lockedLoadCloudData;
+        if (typeof loadCloudData !== 'undefined') {
+            loadCloudData = lockedLoadCloudData;
+        }
+    }
+
+    if (__rawLoadRatesSmartly) {
+        const lockedLoadRatesSmartly = function (...args) {
+            return runLockedCloudSync(() => __rawLoadRatesSmartly.apply(this, args));
+        };
+        window.loadRatesSmartly = lockedLoadRatesSmartly;
+        if (typeof loadRatesSmartly !== 'undefined') {
+            loadRatesSmartly = lockedLoadRatesSmartly;
+        }
+    }
+}
+
 
 async function persistRatesToCloud(nextRates, nextCourierRates) {
     const safeRates = Array.isArray(nextRates) ? nextRates : [];
