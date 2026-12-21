@@ -1619,7 +1619,9 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
         appendShipmentLifecycleEvent(s, 'تغيير الحالة', actor, { from: oldStatus, to: newStatus, note: reason });
     }
 
-  // حفظ سحابي لو موجود
+ // حفظ سحابي لو موجود (مع مسار احتياطي لـ shipments-status)
+        let cloudSaved = false;
+        let cloudMode = 'none';
         try {
             const shipmentId = typeof resolveApiEntityId === 'function'
                 ? resolveApiEntityId(s, s.code || s.waybill || '')
@@ -1627,32 +1629,46 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
 
             if (typeof API_BASE_URL !== 'undefined' && shipmentId) {
                 const base = String(API_BASE_URL).replace(/\/+$/, '');
-                let synced = false;
+                const payload = {
+                    ...s,
+                    id: shipmentId,
+                    _id: s._id || shipmentId
+                };
 
                 try {
-                    const res = await fetch(`${base}/shipments/${encodeURIComponent(shipmentId)}`, {
+                    const putRes = await fetch(`${base}/shipments/${encodeURIComponent(shipmentId)}`, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(s)
                     });
-                    synced = res.ok;
-                    if (!res.ok) {
-                        console.warn('Shipment PUT failed with status:', res.status);
+                    if (putRes.ok) {
+                        cloudSaved = true;
+                        cloudMode = 'put';
+                    } else {
+                        console.warn('Shipment PUT failed with status:', putRes.status);
                     }
-                } catch (_) {
-                    synced = false;
+                } catch (putErr) {
+                    console.warn('Shipment PUT error:', putErr);
                 }
 
-                if (!synced) {
-                    await fetch(`${base}/shipments-status`, {
+                if (!cloudSaved) {
+                    const statusRes = await fetch(`${base}/shipments-status`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ...s, id: shipmentId })
-                    }).catch(() => null);
+                        body: JSON.stringify(payload)
+                    });
+                    if (statusRes.ok) {
+                        cloudSaved = true;
+                        cloudMode = 'status-fallback';
+                    } else {
+                        console.warn('Shipment status sync failed:', statusRes.status);
+                    }
                 }
             }
-        } catch (e) {}
-    
+        } catch (e) {
+            cloudSaved = false;
+            console.warn('Shipment cloud sync error:', e);
+        }
 
     try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
     if (typeof saveData === 'function') {
@@ -1662,7 +1678,15 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     document.getElementById(modalId)?.remove();
     if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
     if (typeof renderLogisticDistributionTable === 'function') renderLogisticDistributionTable();
-    if (typeof showNotification === 'function') showNotification('تم تحديث الحالة + السبب بنجاح', 'success');
+    if (typeof showNotification === 'function') {
+        if (cloudSaved && cloudMode === 'put') {
+            showNotification('تم تحديث الحالة + السبب بنجاح', 'success');
+        } else if (cloudSaved) {
+            showNotification('تم التحديث وحفظه سحابياً عبر المسار الاحتياطي', 'success');
+        } else {
+            showNotification('تم التحديث محلياً، لكن تعذر تأكيد الحفظ السحابي', 'warning');
+        }
+    }
 };
 
 function genericTableFilter(searchInputId, dateFromId, dateToId, data, fields, renderCallback) {
