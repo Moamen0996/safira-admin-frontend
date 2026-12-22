@@ -4715,7 +4715,8 @@ function renderShipmentsTableBody(tableBody, shipments, couriersList, mode) {
             ? getShipmentMerchantName(s)
             : (s.merchant?.name || s.merchant || s.store || '-');
         const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
-        const notesVal = s.notes || s.note || s.remarks || '-';
+        const notesVal =
+    s.originalNotes || s.remarks || s.description || s.product || s.note || '-';
         const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? s.merchantShipping ?? s.shipCost ?? 50;
         const amountVal = Number(s.amount ?? s.cod ?? s.cost ?? s.total ?? 0) || 0;
 
