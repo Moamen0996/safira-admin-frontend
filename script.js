@@ -6728,14 +6728,35 @@ function openMerchantReturnsCard(merchant) {
     _currentReturnMerchant = merchant;
     _selectedReturnIds = new Set();
 
+    const isReturnShipment = (s) => {
+        if (typeof isReturnStatus === 'function' && isReturnStatus(s)) return true;
+        const text = [
+            s.status,
+            s.statusReason,
+            s.returnReason,
+            s.notes,
+            s.note
+        ].map(v => String(v || '').trim()).join(' ');
+        return /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+    };
+
     const rawReturns = (Array.isArray(store.shipments) ? store.shipments : []).filter(s => {
         if (!s || s.isDeleted || s.assignedToMerchant) return false;
-        const mRef = s.merchantId || (typeof s.merchant === 'object' ? (s.merchant?._id || s.merchant?.id || s.merchant?.name) : (s.merchant || s.customMerchant || ''));
-        const statusOk = (typeof isReturnStatus === 'function')
-            ? isReturnStatus(s)
-            : ['مرتجع', 'رفض الاستلام', 'ملغي'].includes(String(s.status || '').trim());
-        const whOk = Boolean(s.warehouseApproved || s.warehouseReturnStatus === 'approved' || s.warehouseReceived || String(s.status || '').trim() === 'في المخزن');
-        return _wrMatchMerchant(store, mRef, merchant) && statusOk && whOk;
+
+        const mRef = s.merchantId || (
+            typeof s.merchant === 'object'
+                ? (s.merchant?._id || s.merchant?.id || s.merchant?.name || s.merchant?.storeName)
+                : (s.merchant || s.merchantName || s.customMerchant || '')
+        );
+
+        const whOk = Boolean(
+            s.warehouseApproved ||
+            s.warehouseReturnStatus === 'approved' ||
+            s.warehouseReceived ||
+            String(s.status || '').trim() === 'في المخزن'
+        );
+
+        return _wrMatchMerchant(store, mRef, merchant) && whOk && isReturnShipment(s);
     });
 
     const titleEl = document.getElementById('mrmTitle');
@@ -6743,28 +6764,41 @@ function openMerchantReturnsCard(merchant) {
 
     const bodyEl = document.getElementById('mrmBody');
     if (bodyEl) {
-        bodyEl.innerHTML = rawReturns.map(s => {
+        bodyEl.innerHTML = rawReturns.length ? rawReturns.map(s => {
             const sid = String(s.code || s.id || s._id || s.waybill || '');
             const cod = Number(s.cod ?? s.amount ?? 0) || 0;
             const ship = Number(s.shippingFee ?? s.mShip ?? 50) || 0;
             const days = typeof daysInWarehouse === 'function' ? daysInWarehouse(s) : 0;
-            return '<tr><td><input type="checkbox" onchange="toggleReturnSelect(\'' + escapeJsSingleArg(sid) + '\',this.checked)"></td>'
-                + '<td>' + escapeReturnHtml(sid) + '</td><td>' + escapeReturnHtml(s.customer || s.customerName || s.recipientName || '-') + '</td><td>' + escapeReturnHtml(s.statusReason || s.status || '-') + '</td>'
-                + '<td>' + escapeReturnHtml(cod) + '</td><td>' + escapeReturnHtml(ship) + '</td>'
-                + '<td>' + days + ' يوم</td><td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td></tr>';
-        }).join('');
+            const reason = s.statusReason || s.returnReason || s.notes || s.status || 'مرتجع';
+            return '<tr>'
+                + '<td><input type="checkbox" checked onchange="toggleReturnSelect(\'' + escapeJsSingleArg(sid) + '\',this.checked)"></td>'
+                + '<td>' + escapeReturnHtml(sid) + '</td>'
+                + '<td>' + escapeReturnHtml(s.customer || s.customerName || s.recipientName || '-') + '</td>'
+                + '<td>' + escapeReturnHtml(reason) + '</td>'
+                + '<td>' + escapeReturnHtml(cod) + '</td>'
+                + '<td>' + escapeReturnHtml(ship) + '</td>'
+                + '<td>' + days + ' يوم</td>'
+                + '<td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td>'
+                + '</tr>';
+        }).join('') : '<tr><td colspan="8" class="text-center text-slate-400 py-3">لا توجد مرتجعات جاهزة للإسناد لهذا التاجر</td></tr>';
+
+        // مزامنة الـ Set مع الشحنات المحددة افتراضياً لتسهيل الإسناد الفوري
+        rawReturns.forEach(s => {
+            const sid = String(s.code || s.id || s._id || s.waybill || '');
+            if (sid) _selectedReturnIds.add(sid);
+        });
     }
 
-    const logEl = document.getElementById('mrmLog');
-    if (logEl) {
+    const logHost = document.getElementById('mrmMemoryHost') || document.getElementById('mrmLog');
+    if (logHost) {
         if (typeof renderReturnMemorySection === 'function') {
-            logEl.id = 'mrmMemoryHost';
+            logHost.id = 'mrmMemoryHost';
             renderReturnMemorySection('mrmMemoryHost', { merchantFilter: merchant });
         } else {
             const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : [])
                 .filter(l => l && _wrMatchMerchant(store, l.merchantId || l.merchant, merchant))
                 .slice(-5).reverse();
-            logEl.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
+            logHost.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
         }
     }
 
