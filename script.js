@@ -7317,33 +7317,48 @@ async function handleMerchantSubmit(event) {
 window.handleMerchantSubmit = handleMerchantSubmit;
 window.handleMerchantsSubmit = handleMerchantSubmit;
 
+function normalizeMerchantKey(val) {
+    return String(val ?? '').trim().toLowerCase();
+}
+
+function resolveMerchantObject(store, merchantKey) {
+    const merchants = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store?.merchants) ? store.merchants : []);
+
+    const target = normalizeMerchantKey(merchantKey);
+    if (!target) return null;
+
+    return merchants.find(m => {
+        if (!m) return false;
+        return [m.id, m._id, m.username, m.storeName, m.name]
+            .some(v => v && normalizeMerchantKey(v) === target);
+    }) || null;
+}
+
 function openMerchantProfile(merchantId) {
     window.currentSelectedMerchantId = merchantId;
     if (typeof currentSelectedMerchantId !== 'undefined') {
         currentSelectedMerchantId = merchantId;
     }
 
-    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
-    const merchants = (store?.users && Array.isArray(store.users.merchants))
-        ? store.users.merchants
-        : (Array.isArray(store?.merchants) ? store.merchants : []);
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const merchant = resolveMerchantObject(store, merchantId);
 
-    const merchant = merchants.find(m =>
-        m && (
-            String(m.id) === String(merchantId) ||
-            String(m.username) === String(merchantId) ||
-            String(m.storeName) === String(merchantId) ||
-            String(m.name) === String(merchantId)
-        )
-    );
+    // حفظ المرجع الكامل للتاجر عشان الفلترة تستخدم id و _id و name و username معاً
+    window.currentSelectedMerchant = merchant || null;
 
-    const storeName = merchant?.storeName || merchant?.name || merchantId;
-    const phone = merchant?.phone || 'غير مسجل';
+    const storeName = merchant?.storeName || merchant?.name || merchant?.username || 'تاجر غير معروف';
+    const ownerName = merchant?.name || merchant?.storeName || merchant?.username || 'غير محدد';
+    const phone = merchant?.phone
+        || merchant?.mobile
+        || localStorage.getItem(`ext_merchant_phone_${storeName}`)
+        || 'غير مسجل';
 
     const nameEl = document.getElementById('modalMerchantName');
     const subEl = document.getElementById('modalMerchantSubDetails');
     if (nameEl) nameEl.innerText = `متجر / ${storeName}`;
-    if (subEl) subEl.innerText = `صاحب المتجر: ${merchant?.name || storeName} | هاتف: ${phone}`;
+    if (subEl) subEl.innerText = `صاحب المتجر: ${ownerName} | هاتف: ${phone}`;
 
     const modal = document.getElementById('merchantProfileModal');
     if (modal) {
@@ -7363,6 +7378,7 @@ function closeMerchantProfileModal() {
         modal.style.display = 'none';
     }
     window.currentSelectedMerchantId = null;
+    window.currentSelectedMerchant = null;
     if (typeof currentSelectedMerchantId !== 'undefined') {
         currentSelectedMerchantId = null;
     }
@@ -7375,7 +7391,20 @@ function filterSelectedMerchantData() {
         : window.currentSelectedMerchantId;
     if (!selectedId) return;
 
-    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
+    const merchant = window.currentSelectedMerchant || resolveMerchantObject(store, selectedId);
+
+    const allowedIds = new Set(
+        [selectedId, merchant?.id, merchant?._id]
+            .filter(Boolean)
+            .map(normalizeMerchantKey)
+    );
+    const allowedNames = new Set(
+        [merchant?.name, merchant?.storeName, merchant?.username, !merchant ? selectedId : null]
+            .filter(Boolean)
+            .map(normalizeMerchantKey)
+    );
+
     const dateFrom = document.getElementById('merchantFilterDateFrom')?.value || '';
     const dateTo = document.getElementById('merchantFilterDateTo')?.value || '';
     const statusFilter = document.getElementById('merchantFilterStatus')?.value || '';
@@ -7383,8 +7412,20 @@ function filterSelectedMerchantData() {
     const allShipments = Array.isArray(store?.shipments) ? store.shipments : [];
     let merchantShipments = allShipments.filter(sh => {
         if (!sh || sh.isDeleted) return false;
-        const mName = typeof sh.merchant === 'object' && sh.merchant ? (sh.merchant.name || sh.merchant.username) : sh.merchant;
-        return sh.merchantId === selectedId || mName === selectedId;
+
+        const shMerchantId = normalizeMerchantKey(
+            sh.merchantId || (typeof sh.merchant === 'object' && sh.merchant ? (sh.merchant._id || sh.merchant.id) : '')
+        );
+        if (shMerchantId && allowedIds.has(shMerchantId)) return true;
+
+        const mName = typeof sh.merchant === 'object' && sh.merchant
+            ? (sh.merchant.name || sh.merchant.username || sh.merchant.storeName)
+            : sh.merchant;
+        const candidates = [mName, sh.merchantName, sh.customMerchant]
+            .filter(Boolean)
+            .map(normalizeMerchantKey);
+
+        return candidates.some(c => allowedNames.has(c));
     });
 
     merchantShipments = merchantShipments.filter(sh => {
@@ -7420,7 +7461,7 @@ function filterSelectedMerchantData() {
         const ship = parseFloat(sh.mShip ?? sh.merchantShipping) || 0;
         return `
         <tr class="hover:bg-slate-50">
-            <td class="p-3 font-bold text-slate-800">#${escapeMerchantText(sh.trackingNumber || sh.id || '')}</td>
+            <td class="p-3 font-bold text-slate-800">#${escapeMerchantText(sh.trackingNumber || sh.id || sh.waybill || '')}</td>
             <td class="p-3">${escapeMerchantText(sh.recipientName || sh.customer || 'عميل')}</td>
             <td class="p-3 font-bold text-slate-800">${escapeMerchantText(amt)} ج.م</td>
             <td class="p-3 text-slate-500">${escapeMerchantText(ship)} ج.م</td>
@@ -7466,7 +7507,7 @@ window.getSelectedMerchantName = getSelectedMerchantName;
 // 4. ربط الشحنة بكارت الذاكرة الخاص بالتاجر وتتبعها داخل مصفوفة shipments
 function recordMerchantShipmentToMemory(shipmentData) {
     if (!shipmentData || typeof shipmentData !== 'object') return;
-    const merchantName = shipmentData.merchant || shipmentData.merchantName || getSelectedMerchantName() || "تاجر غير مسجل";
+    const merchantName = shipmentData.merchant || shipmentData.merchantName || getSelectedMerchantName() || 'تاجر غير مسجل';
 
     const store = (typeof appData !== 'undefined' && appData) ? appData : (window.appData = {});
     if (!store.virtualMerchantsCards || typeof store.virtualMerchantsCards !== 'object') {
