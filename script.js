@@ -7848,9 +7848,12 @@ function openMerchantProfile(merchantId) {
         modal.style.setProperty('display', 'flex', 'important');
         modal.style.setProperty('z-index', '999999', 'important');
     }
-    filterSelectedMerchantData();
+  filterSelectedMerchantData();
+    if (typeof ensureMerchantProfileTabs === 'function') ensureMerchantProfileTabs();
+    if (typeof switchMerchantProfileTab === 'function') switchMerchantProfileTab('orders');
 }
 window.openMerchantProfile = openMerchantProfile;
+
 
 function closeMerchantProfileModal() {
     const modal = document.getElementById('merchantProfileModal');
