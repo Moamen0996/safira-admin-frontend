@@ -1581,6 +1581,10 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     );
     if (!s) return;
 
+    if (s.originalNotes === undefined && s.notes) {
+        s.originalNotes = s.notes;
+    }
+
     const oldStatus = s.status || '';
     const actor = (typeof getCurrentUserName === 'function') ? getCurrentUserName() : 'الإدارة';
     const nowIso = new Date().toISOString();
@@ -1589,8 +1593,6 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
     s.statusReason = reason;
     s.statusNote = reason;
     s.reason = reason;
-    s.notes = reason;
-    s.note = reason;
 
     if (newStatus === 'مرتجع' || newStatus === 'رفض الاستلام') {
         s.returnReason = reason;
@@ -1644,8 +1646,8 @@ window.saveShipmentStatusWithReason = async function (shipmentId, modalId) {
                 id: resolvedId,
                 _id: s._id || resolvedId,
                 reason,
-                notes: reason,
-                note: reason,
+                statusReason: reason,
+                statusNote: reason,
                 lifecycleHistory
             };
 
