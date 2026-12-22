@@ -6636,6 +6636,36 @@ function daysInWarehouse(s) {
 }
 window.daysInWarehouse = daysInWarehouse;
 
+function _wrResolveMerchant(store, ref) {
+    const norm = v => String(v ?? '').trim().toLowerCase();
+    const target = norm(ref);
+    if (!target) return null;
+
+    if (typeof resolveMerchantObject === 'function') {
+        const m = resolveMerchantObject(store, ref);
+        if (m) return m;
+    }
+
+    const list = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store?.merchants) ? store.merchants : []);
+
+    return list.find(m => m && [m.id, m._id, m.name, m.storeName, m.username].some(v => v && norm(v) === target)) || null;
+}
+
+function _wrMatchMerchant(store, candidate, targetRef) {
+    const norm = v => String(v ?? '').trim().toLowerCase();
+    const c = norm(candidate);
+    const t = norm(targetRef);
+    if (!c || !t) return false;
+    if (c === t) return true;
+
+    const m = _wrResolveMerchant(store, targetRef);
+    if (!m) return false;
+    const refs = [m.id, m._id, m.name, m.storeName, m.username].filter(Boolean).map(norm);
+    return refs.includes(c);
+}
+
 function renderWarehouseReturns() {
     const store = getReturnsStore();
     const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
@@ -6643,7 +6673,7 @@ function renderWarehouseReturns() {
     const mf = document.getElementById('wrMerchantFilter');
     const cf = document.getElementById('wrCourierFilter');
     if (mf && mf.options.length <= 1) {
-        [...new Set(shipmentsList.map(s => s && s.merchant).filter(Boolean))].forEach(m => {
+        [...new Set(shipmentsList.map(s => s && (s.merchant?.name || s.merchant || s.customMerchant)).filter(Boolean))].forEach(m => {
             const opt = document.createElement('option');
             opt.value = m;
             opt.textContent = m;
@@ -6668,21 +6698,21 @@ function renderWarehouseReturns() {
 
     const codEl = document.getElementById('wrCod');
     if (codEl) {
-        codEl.textContent = list.reduce((a, s) => a + (Number(s.cod || s.amount || 0) || 0), 0);
+        codEl.textContent = list.reduce((a, s) => a + (Number(s.cod ?? s.amount ?? 0) || 0), 0);
     }
 
     el.innerHTML = list.map(s => {
-        const sid = String(s.code || s.id || '');
-        const days = daysInWarehouse(s);
+        const sid = String(s.code || s.id || s._id || s.waybill || '');
+        const days = typeof daysInWarehouse === 'function' ? daysInWarehouse(s) : 0;
         const red = days >= 3 ? 'text-red-600 font-bold bg-red-50 px-2 py-1 rounded' : 'text-slate-600';
-        const mName = s.merchant || '-';
+        const mName = s.merchant?.name || s.merchant || s.customMerchant || '-';
         return '<tr class="border-b border-slate-100 hover:bg-slate-50">'
             + '<td class="p-3 font-bold">' + escapeReturnHtml(sid) + '</td>'
             + '<td class="p-3"><button type="button" class="text-blue-600 underline font-bold" onclick="openMerchantReturnsCard(\'' + escapeJsSingleArg(mName) + '\')">' + escapeReturnHtml(mName) + '</button></td>'
-            + '<td class="p-3">' + escapeReturnHtml(s.customer || s.customerName || '-') + ' / ' + escapeReturnHtml(s.phone || s.customerPhone || '-') + ' / ' + escapeReturnHtml(s.area || '') + ' / ' + escapeReturnHtml(s.city || '') + '</td>'
+            + '<td class="p-3">' + escapeReturnHtml(s.customer || s.customerName || s.recipientName || '-') + ' / ' + escapeReturnHtml(s.phone || s.customerPhone || s.recipientPhone || '-') + ' / ' + escapeReturnHtml(s.area || '') + ' / ' + escapeReturnHtml(s.city || s.governorate || '') + '</td>'
             + '<td class="p-3">' + escapeReturnHtml(s.courier || s.courierName || '-') + '</td>'
-            + '<td class="p-3">' + escapeReturnHtml(s.status || '-') + ' - ' + escapeReturnHtml(s.notes || s.note || '-') + '</td>'
-            + '<td class="p-3 font-bold">' + escapeReturnHtml(s.cod || s.amount || 0) + '</td>'
+            + '<td class="p-3">' + escapeReturnHtml(s.status || '-') + ' - ' + escapeReturnHtml(s.notes || s.note || s.statusReason || '-') + '</td>'
+            + '<td class="p-3 font-bold">' + escapeReturnHtml(s.cod ?? s.amount ?? 0) + '</td>'
             + '<td class="p-3"><span class="' + red + '">' + days + ' يوم ' + (days >= 3 ? '⚠️' : '') + '</span></td>'
             + '<td class="p-3">محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td>'
             + '<td class="p-3">' + (s.assignedToMerchant ? 'تم الاسناد ✅' : 'في المخزن') + '</td>'
@@ -6698,33 +6728,53 @@ function openMerchantReturnsCard(merchant) {
     _currentReturnMerchant = merchant;
     _selectedReturnIds = new Set();
 
-    const list = (Array.isArray(store.shipments) ? store.shipments : []).filter(s =>
-        s && !s.isDeleted && s.merchant === merchant && isReturnStatus(s) && s.warehouseApproved && !s.assignedToMerchant
-    );
+    const rawReturns = (Array.isArray(store.shipments) ? store.shipments : []).filter(s => {
+        if (!s || s.isDeleted || s.assignedToMerchant) return false;
+        const mRef = s.merchantId || (typeof s.merchant === 'object' ? (s.merchant?._id || s.merchant?.id || s.merchant?.name) : (s.merchant || s.customMerchant || ''));
+        const statusOk = (typeof isReturnStatus === 'function')
+            ? isReturnStatus(s)
+            : ['مرتجع', 'رفض الاستلام', 'ملغي'].includes(String(s.status || '').trim());
+        const whOk = Boolean(s.warehouseApproved || s.warehouseReturnStatus === 'approved' || s.warehouseReceived || String(s.status || '').trim() === 'في المخزن');
+        return _wrMatchMerchant(store, mRef, merchant) && statusOk && whOk;
+    });
 
     const titleEl = document.getElementById('mrmTitle');
-    if (titleEl) titleEl.textContent = 'كارت التاجر - ' + merchant + ' (' + list.length + ' مرتجع)';
+    if (titleEl) titleEl.textContent = 'ذاكرة وإسناد مرتجعات التاجر - ' + merchant + ' (' + rawReturns.length + ' مرتجع)';
 
     const bodyEl = document.getElementById('mrmBody');
     if (bodyEl) {
-        bodyEl.innerHTML = list.map(s => {
-            const sid = String(s.code || s.id || '');
+        bodyEl.innerHTML = rawReturns.map(s => {
+            const sid = String(s.code || s.id || s._id || s.waybill || '');
+            const cod = Number(s.cod ?? s.amount ?? 0) || 0;
+            const ship = Number(s.shippingFee ?? s.mShip ?? 50) || 0;
+            const days = typeof daysInWarehouse === 'function' ? daysInWarehouse(s) : 0;
             return '<tr><td><input type="checkbox" onchange="toggleReturnSelect(\'' + escapeJsSingleArg(sid) + '\',this.checked)"></td>'
-                + '<td>' + escapeReturnHtml(sid) + '</td><td>' + escapeReturnHtml(s.customer || s.customerName || '-') + '</td><td>' + escapeReturnHtml(s.status || '-') + '</td>'
-                + '<td>' + escapeReturnHtml(s.cod || s.amount || 0) + '</td><td>' + escapeReturnHtml(s.shippingFee || s.mShip || 0) + '</td>'
-                + '<td>' + daysInWarehouse(s) + ' يوم</td><td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td></tr>';
+                + '<td>' + escapeReturnHtml(sid) + '</td><td>' + escapeReturnHtml(s.customer || s.customerName || s.recipientName || '-') + '</td><td>' + escapeReturnHtml(s.statusReason || s.status || '-') + '</td>'
+                + '<td>' + escapeReturnHtml(cod) + '</td><td>' + escapeReturnHtml(ship) + '</td>'
+                + '<td>' + days + ' يوم</td><td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td></tr>';
         }).join('');
     }
 
-    const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : []).filter(l => l && l.merchant === merchant).slice(-5).reverse();
     const logEl = document.getElementById('mrmLog');
     if (logEl) {
-        logEl.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by) + ' - بتاريخ ' + escapeReturnHtml(l.at) + ' - ' + escapeReturnHtml(l.count) + ' شحنات - خصم ' + escapeReturnHtml(l.total) + ' ج').join('<br>') || 'مفيش اسناد سابق';
+        if (typeof renderReturnMemorySection === 'function') {
+            logEl.id = 'mrmMemoryHost';
+            renderReturnMemorySection('mrmMemoryHost', { merchantFilter: merchant });
+        } else {
+            const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : [])
+                .filter(l => l && _wrMatchMerchant(store, l.merchantId || l.merchant, merchant))
+                .slice(-5).reverse();
+            logEl.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
+        }
     }
 
     updateReturnSummary();
     const modalEl = document.getElementById('merchantReturnsModal');
-    if (modalEl) modalEl.classList.remove('hidden');
+    if (modalEl) {
+        modalEl.classList.remove('hidden');
+    } else if (typeof openReturnHandoverMemoryModal === 'function') {
+        openReturnHandoverMemoryModal(merchant);
+    }
 }
 window.openMerchantReturnsCard = openMerchantReturnsCard;
 
@@ -6743,20 +6793,22 @@ function toggleReturnSelect(id, checked) {
 window.toggleReturnSelect = toggleReturnSelect;
 
 function selectAllMerchantReturns(v) {
+    _selectedReturnIds = new Set();
     document.querySelectorAll('#mrmBody input[type=checkbox]').forEach(cb => {
         cb.checked = Boolean(v);
         const idText = cb.closest('tr')?.children?.[1]?.textContent?.trim() || '';
-        toggleReturnSelect(idText, v);
+        if (v && idText) _selectedReturnIds.add(idText);
     });
+    updateReturnSummary();
 }
 window.selectAllMerchantReturns = selectAllMerchantReturns;
 
 function updateReturnSummary() {
     const store = getReturnsStore();
     const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
-    const list = shipmentsList.filter(s => s && _selectedReturnIds.has(String(s.code || s.id || '')));
-    const cod = list.reduce((a, s) => a + (Number(s.cod || s.amount || 0) || 0), 0);
-    const ship = list.reduce((a, s) => a + (Number(s.shippingFee || s.mShip || 0) || 0), 0);
+    const list = shipmentsList.filter(s => s && _selectedReturnIds.has(String(s.code || s.id || s._id || s.waybill || '')));
+    const cod = list.reduce((a, s) => a + (Number(s.cod ?? s.amount ?? 0) || 0), 0);
+    const ship = list.reduce((a, s) => a + (Number(s.shippingFee ?? s.mShip ?? 50) || 0), 0);
 
     const summaryEl = document.getElementById('mrmSummary');
     if (summaryEl) {
@@ -6784,48 +6836,78 @@ function assignSelectedReturns() {
     if (!Array.isArray(store.merchants)) store.merchants = [];
     if (!Array.isArray(store.returnLogs)) store.returnLogs = [];
 
-    const by = resolveReturnActorName();
+    const by = typeof resolveReturnActorName === 'function' ? resolveReturnActorName() : 'الإدارة';
+    const nowIso = new Date().toISOString();
     let total = 0;
     let count = 0;
+    const shipmentIds = [];
+    const items = [];
 
     store.shipments.forEach(s => {
-        if (!s) return;
+        if (!s || s.isDeleted || s.assignedToMerchant) return;
         const sid = String(s.code || s.id || s._id || s.waybill || '').trim();
         if (_selectedReturnIds.has(sid)) {
-            if (s.assignedToMerchant) return;
-            const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.cod ?? s.amount, 0) : (Number(s.cod || s.amount || 0) || 0);
-            const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.shippingFee ?? s.mShip, 0) : (Number(s.shippingFee || s.mShip || 0) || 0);
+            const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.cod ?? s.amount, 0) : (Number(s.cod ?? s.amount ?? 0) || 0);
+            const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.shippingFee ?? s.mShip, 50) : (Number(s.shippingFee ?? s.mShip ?? 50) || 0);
             const deduct = codVal + shipVal;
             total += deduct;
             count++;
+            shipmentIds.push(sid);
+
+            items.push({
+                id: sid,
+                waybill: s.waybill || s.trackingNumber || sid,
+                customer: s.recipientName || s.customer || s.customerName || '',
+                phone: s.recipientPhone || s.phone || s.customerPhone || '',
+                city: s.city || s.governorate || '',
+                courier: s.courier || s.courierName || '',
+                reason: s.statusReason || s.returnReason || s.status || 'مرتجع',
+                cod: codVal,
+                shipping: shipVal
+            });
 
             s.assignedToMerchant = true;
-            s.assignedAt = new Date().toISOString().slice(0, 10);
+            s.assignedAt = nowIso.slice(0, 10);
             s.assignedBy = by;
-            s.returnId = s.returnId || ('RET-' + (s.code || s.id) + '-' + (s.attempt || 1));
+            s.status = 'تم التسليم للتاجر';
+            s.returnId = s.returnId || ('RET-' + sid + '-' + (s.attempt || 1));
 
             if (typeof appendShipmentLifecycleEvent === 'function') {
                 appendShipmentLifecycleEvent(s, 'return_assigned_to_merchant', by, { deduction: deduct });
             }
-
-            const m = store.merchants.find(x => x && x.name === s.merchant);
-            if (m) {
-                const currentWallet = typeof parseNumericAmount === 'function' ? parseNumericAmount(m.wallet, 0) : (Number(m.wallet) || 0);
-                m.wallet = currentWallet - deduct;
-            }
         }
     });
 
-    store.returnLogs.push({
-        merchant: _currentReturnMerchant,
+    if (count === 0) {
+        alert('لم يتم العثور على شحنات صالحة للإسناد');
+        return;
+    }
+
+    const merchantObj = _wrResolveMerchant(store, _currentReturnMerchant);
+    if (merchantObj) {
+        const currentWallet = typeof parseNumericAmount === 'function' ? parseNumericAmount(merchantObj.wallet, 0) : (Number(merchantObj.wallet) || 0);
+        merchantObj.wallet = currentWallet - total;
+    }
+
+    store.returnLogs.unshift({
+        id: 'RET-' + Date.now(),
+        merchant: merchantObj?.name || _currentReturnMerchant,
+        merchantId: merchantObj?.id || merchantObj?._id || '',
         by,
-        at: new Date().toLocaleString('ar-EG'),
+        isoDate: nowIso,
+        time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+        date: new Date().toLocaleString('ar-EG'),
         count,
-        total
+        totalDeducted: total,
+        shipmentIds,
+        items
     });
 
     saveDataSafe();
     renderWarehouseReturns();
+    if (typeof renderReturnMemorySection === 'function' && document.getElementById('mrmMemoryHost')) {
+        renderReturnMemorySection('mrmMemoryHost', { merchantFilter: _currentReturnMerchant });
+    }
     closeMerchantReturnsModal();
     alert('تم اسناد ' + count + ' شحنة - اتخصم ' + total + ' من ' + _currentReturnMerchant);
 }
@@ -6852,7 +6934,7 @@ function renewShipment(id) {
     }
     if (!confirm('تجديد ' + (s.code || s.id) + ' - هتطلع تاني محاولة ' + ((s.attempt || 1) + 1) + ' ؟')) return;
 
-    const actor = resolveReturnActorName();
+    const actor = typeof resolveReturnActorName === 'function' ? resolveReturnActorName() : 'الإدارة';
     s.attempt = (s.attempt || 1) + 1;
     s.status = 'جديد';
     s.warehouseApproved = false;
@@ -6935,13 +7017,8 @@ function escapeWarehouseHtml(val) {
 }
 
 function getWarehouseReturns() {
-    const store = typeof getWarehouseStore === 'function'
-        ? getWarehouseStore()
-        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
-
-    const allowedStatuses = typeof getWarehouseReturnRuleStatuses === 'function'
-        ? getWarehouseReturnRuleStatuses()
-        : new Set();
+    const store = getWarehouseStore();
+    const allowedStatuses = getWarehouseReturnRuleStatuses();
 
     let list = (Array.isArray(store?.shipments) ? store.shipments : []).filter(function (s) {
         if (!s || s.isDeleted) return false;
@@ -6972,7 +7049,7 @@ function getWarehouseReturns() {
     const cf = document.getElementById('wrCourierFilter')?.value || '';
     const rf = document.getElementById('wrReasonFilter')?.value || '';
 
-    if (mf) list = list.filter(function (s) { return s.merchant === mf; });
+    if (mf) list = list.filter(function (s) { return _wrMatchMerchant(store, s.merchantId || s.merchant || s.customMerchant, mf); });
     if (cf) list = list.filter(function (s) { return (s.courier || s.courierName || '') === cf; });
     if (rf) list = list.filter(function (s) { return String(s.status || '').includes(rf.replace('مؤجل', 'مؤجل 7 ايام')); });
     if (q) {
@@ -6984,13 +7061,10 @@ function getWarehouseReturns() {
 }
 
 function getWarehouseReturnsRawList() {
-    const store = typeof getwarehouseStore === 'function'
-        ? getwarehouseStore()
-        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+    const store = getWarehouseStore();
     const list = Array.isArray(store?.shipments) ? store.shipments : [];
     return list.filter(s => s && !s.isDeleted);
 }
-
 
 function getWarehouseReturnsSourceList() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
@@ -7000,6 +7074,339 @@ function getWarehouseReturnsSourceList() {
     }
     return Array.isArray(store.shipments) ? store.shipments : [];
 }
+
+
+// ==========================================
+// ذاكرة عمليات المرتجعات (Return Handover Memory)
+// ==========================================
+
+function _retMemEsc(v) {
+    if (typeof escapeMerchantText === 'function') return escapeMerchantText(v);
+    return String(v ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[m]));
+}
+
+function _normalizeLogDateKey(log) {
+    const rawIso = log?.isoDate || log?.handoverAt || log?.createdAt || '';
+    if (rawIso) {
+        const d = new Date(rawIso);
+        if (!Number.isNaN(d.getTime())) {
+            return d.toISOString().slice(0, 10);
+        }
+    }
+    const rawDate = String(log?.date || '').trim();
+    const matchIso = rawDate.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (matchIso) {
+        return `${matchIso[1]}-${matchIso[2].padStart(2, '0')}-${matchIso[3].padStart(2, '0')}`;
+    }
+    return 'غير محدد';
+}
+
+function _formatLogTime(log) {
+    if (log?.time) return String(log.time);
+    const rawIso = log?.isoDate || log?.handoverAt || log?.createdAt || '';
+    if (rawIso) {
+        const d = new Date(rawIso);
+        if (!Number.isNaN(d.getTime())) {
+            return d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+        }
+    }
+    const rawDate = String(log?.date || '');
+    const parts = rawDate.split(',');
+    return parts.length > 1 ? parts.slice(1).join(',').trim() : '';
+}
+
+function buildReturnMemoryEntries(store) {
+    const logs = Array.isArray(store?.returnLogs) ? store.returnLogs : [];
+    const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+
+    const shipmentMap = new Map();
+    shipments.forEach(s => {
+        if (!s || s.isDeleted) return;
+        const keys = [s.id, s._id, s.waybill, s.trackingNumber].filter(Boolean).map(String);
+        keys.forEach(k => shipmentMap.set(k, s));
+    });
+
+    return logs.map((log, idx) => {
+        const ids = Array.isArray(log?.shipmentIds) ? log.shipmentIds.map(String) : [];
+        const items = Array.isArray(log?.items) && log.items.length
+            ? log.items
+            : ids.map(id => {
+                const s = shipmentMap.get(id);
+                if (!s) return { id, waybill: id };
+                return {
+                    id,
+                    waybill: s.waybill || s.trackingNumber || s.id || id,
+                    customer: s.recipientName || s.customer || '',
+                    phone: s.recipientPhone || s.phone || s.customerPhone || '',
+                    city: s.city || s.governorate || '',
+                    courier: s.courier || s.driverName || s.agent || '',
+                    reason: s.statusReason || s.returnReason || s.status || 'مرتجع',
+                    cod: parseFloat(s.amount ?? s.cod ?? s.cost) || 0,
+                    shipping: parseFloat(s.mShip ?? s.shippingFee) || 0
+                };
+            });
+
+        const dateKey = _normalizeLogDateKey(log);
+        const timeText = _formatLogTime(log);
+        const merchantName = log?.merchant || log?.merchantName || 'غير محدد';
+        const actor = log?.by || log?.handoverBy || 'الإدارة';
+        const totalDeducted = parseFloat(log?.totalDeducted) || 0;
+        const count = Number(log?.count ?? items.length) || 0;
+
+        const searchBlob = [
+            log?.id,
+            merchantName,
+            actor,
+            dateKey,
+            timeText,
+            totalDeducted,
+            ...items.flatMap(it => [it.waybill, it.id, it.customer, it.phone, it.city, it.courier, it.reason, it.cod, it.shipping])
+        ]
+            .filter(v => v !== undefined && v !== null)
+            .join(' ')
+            .toLowerCase();
+
+        return {
+            index: idx,
+            id: log?.id || `RET-${idx + 1}`,
+            merchant: merchantName,
+            merchantId: log?.merchantId || '',
+            actor,
+            dateKey,
+            timeText,
+            rawDate: log?.date || dateKey,
+            count,
+            totalDeducted,
+            items,
+            searchBlob
+        };
+    });
+}
+
+function renderReturnMemorySection(containerId, options = {}) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const entries = buildReturnMemoryEntries(store);
+
+    const merchantFilter = String(options.merchantFilter || '').trim().toLowerCase();
+    const scopedEntries = merchantFilter
+        ? entries.filter(e =>
+            String(e.merchant || '').toLowerCase().includes(merchantFilter) ||
+            String(e.merchantId || '').toLowerCase() === merchantFilter
+        )
+        : entries;
+
+    const datedKeys = scopedEntries
+        .map(e => e.dateKey)
+        .filter(k => k && k !== 'غير محدد')
+        .sort((a, b) => b.localeCompare(a));
+
+    const latestDateKey = datedKeys[0] || '';
+    const stateKey = `__retMemState_${containerId}`;
+    window[stateKey] = window[stateKey] || {
+        query: '',
+        date: '',
+        useLatestByDefault: true
+    };
+    const state = window[stateKey];
+
+    const activeDate = state.date || (state.useLatestByDefault ? latestDateKey : '');
+    const query = String(state.query || '').trim().toLowerCase();
+
+    const filtered = scopedEntries.filter(entry => {
+        if (activeDate && entry.dateKey !== activeDate) return false;
+        if (query) {
+            const tokens = query.split(/\s+/).filter(Boolean);
+            return tokens.every(t => entry.searchBlob.includes(t));
+        }
+        return true;
+    });
+
+    // تجميع المرتجعات فوق بعضها حسب اليوم
+    const groupedByDay = new Map();
+    filtered.forEach(entry => {
+        if (!groupedByDay.has(entry.dateKey)) groupedByDay.set(entry.dateKey, []);
+        groupedByDay.get(entry.dateKey).push(entry);
+    });
+
+    const dayKeys = Array.from(groupedByDay.keys()).sort((a, b) => b.localeCompare(a));
+
+    container.innerHTML = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 text-xs" dir="rtl">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                <div>
+                    <h3 class="font-black text-slate-800 text-sm flex items-center gap-2">
+                        <i class="fa-solid fa-clock-rotate-left text-rose-600"></i>
+                        ذاكرة عمليات المرتجعات
+                    </h3>
+                    <p class="text-[11px] text-slate-500 mt-0.5">
+                        ${activeDate ? `المعروض حالياً: آخر/محدد يوم (${_retMemEsc(activeDate)})` : 'المعروض حالياً: جميع الأيام'}
+                    </p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold">
+                        ${filtered.length} عملية
+                    </span>
+                    <button type="button" id="${containerId}_showAllBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold text-[11px]">
+                        كل الأيام
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <div class="md:col-span-2">
+                    <input
+                        type="text"
+                        id="${containerId}_search"
+                        value="${_retMemEsc(state.query)}"
+                        placeholder="بحث بكود، اسم تاجر، اسم عميل، رقم عميل، محافظة، مندوب، سبب، أو مبلغ..."
+                        class="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-rose-500"
+                    />
+                </div>
+                <div>
+                    <input
+                        type="date"
+                        id="${containerId}_date"
+                        value="${_retMemEsc(activeDate)}"
+                        class="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-rose-500"
+                    />
+                </div>
+            </div>
+
+            <div class="space-y-4">
+                ${dayKeys.length ? dayKeys.map(day => {
+                    const dayEntries = groupedByDay.get(day) || [];
+                    const dayTotalDeducted = dayEntries.reduce((s, e) => s + e.totalDeducted, 0);
+                    const dayTotalCount = dayEntries.reduce((s, e) => s + e.count, 0);
+
+                    return `
+                        <div class="border border-slate-200 rounded-2xl overflow-hidden">
+                            <div class="bg-slate-100 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800">
+                                <span>يوم: ${_retMemEsc(day)}</span>
+                                <span class="text-[11px] text-rose-700">
+                                    ${dayTotalCount} مرتجع | إجمالي الخصم: ${dayTotalDeducted.toLocaleString()} ج.م
+                                </span>
+                            </div>
+                            <div class="divide-y bg-white">
+                                ${dayEntries.map(entry => `
+                                    <div class="p-3.5 space-y-2.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <span class="font-black text-slate-900">${_retMemEsc(entry.merchant)}</span>
+                                                <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px]">#${_retMemEsc(entry.id)}</span>
+                                                <span class="text-[11px] text-slate-500">
+                                                    بواسطة: <b>${_retMemEsc(entry.actor)}</b>
+                                                </span>
+                                            </div>
+                                            <div class="text-[11px] text-slate-500">
+                                                ${_retMemEsc(entry.dateKey)}${entry.timeText ? ` • ${_retMemEsc(entry.timeText)}` : ''}
+                                                <span class="mr-2 font-black text-rose-700">خصم: ${entry.totalDeducted.toLocaleString()} ج.م</span>
+                                            </div>
+                                        </div>
+
+                                        <div class="border rounded-xl overflow-x-auto">
+                                            <table class="w-full text-right text-[11px]">
+                                                <thead class="bg-slate-50 text-slate-600">
+                                                    <tr>
+                                                        <th class="p-2">الكود</th>
+                                                        <th class="p-2">العميل</th>
+                                                        <th class="p-2">الهاتف</th>
+                                                        <th class="p-2">المحافظة</th>
+                                                        <th class="p-2">المندوب</th>
+                                                        <th class="p-2">السبب</th>
+                                                        <th class="p-2">COD</th>
+                                                        <th class="p-2">شحن</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y">
+                                                    ${entry.items.length ? entry.items.map(it => `
+                                                        <tr>
+                                                            <td class="p-2 font-bold">${_retMemEsc(it.waybill || it.id || '-')}</td>
+                                                            <td class="p-2">${_retMemEsc(it.customer || '-')}</td>
+                                                            <td class="p-2">${_retMemEsc(it.phone || '-')}</td>
+                                                            <td class="p-2">${_retMemEsc(it.city || '-')}</td>
+                                                            <td class="p-2">${_retMemEsc(it.courier || '-')}</td>
+                                                            <td class="p-2 text-rose-600 font-bold">${_retMemEsc(it.reason || '-')}</td>
+                                                            <td class="p-2 font-bold">${_retMemEsc(it.cod ?? 0)}</td>
+                                                            <td class="p-2 text-blue-600 font-bold">${_retMemEsc(it.shipping ?? 0)}</td>
+                                                        </tr>
+                                                    `).join('') : `
+                                                        <tr><td colspan="8" class="p-2.5 text-center text-slate-400">لا توجد تفاصيل شحنات محفوظة في هذا السجل (${entry.count} شحنة)</td></tr>
+                                                    `}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `;
+                }).join('') : `
+                    <div class="text-center py-8 text-slate-400 border border-dashed rounded-2xl">
+                        لا توجد عمليات مرتجعات مطابقة للبحث أو التاريخ المحدد.
+                    </div>
+                `}
+            </div>
+        </div>
+    `;
+
+    const searchInput = document.getElementById(`${containerId}_search`);
+    const dateInput = document.getElementById(`${containerId}_date`);
+    const showAllBtn = document.getElementById(`${containerId}_showAllBtn`);
+
+    if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+            state.query = e.target.value || '';
+            renderReturnMemorySection(containerId, options);
+        });
+    }
+    if (dateInput) {
+        dateInput.addEventListener('change', (e) => {
+            state.date = e.target.value || '';
+            state.useLatestByDefault = !state.date;
+            renderReturnMemorySection(containerId, options);
+        });
+    }
+    if (showAllBtn) {
+        showAllBtn.addEventListener('click', () => {
+            state.date = '';
+            state.useLatestByDefault = false;
+            renderReturnMemorySection(containerId, options);
+        });
+    }
+}
+window.renderReturnMemorySection = renderReturnMemorySection;
+
+function openReturnHandoverMemoryModal(merchantFilter = '') {
+    const modalId = 'returnHandoverMemoryModal';
+    document.getElementById(modalId)?.remove();
+
+    const html = `
+        <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-[999999] flex items-center justify-center p-4 backdrop-blur-sm">
+            <div class="bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-5 max-h-[90vh] overflow-y-auto space-y-3">
+                <div class="flex items-center justify-between border-b pb-3">
+                    <div class="font-black text-slate-800 text-sm">ذاكرة عمليات المرتجعات والإسناد</div>
+                    <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-700 text-lg">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <div id="returnMemoryModalHost"></div>
+            </div>
+        </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+    renderReturnMemorySection('returnMemoryModalHost', { merchantFilter });
+}
+window.openReturnHandoverMemoryModal = openReturnHandoverMemoryModal;
+
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
