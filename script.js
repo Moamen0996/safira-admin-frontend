@@ -8470,9 +8470,25 @@ async function restoreShipment(shipmentId) {
 }
 window.restoreShipment = restoreShipment;
 
+function findShipmentByAnyId(shipments, id) {
+    const target = String(id ?? '').trim();
+    if (!target || !Array.isArray(shipments)) return null;
+    const cleanTarget = target.replace(/^#/, '');
+    return shipments.find(x => x && (
+        String(x.id || '').trim() === target ||
+        String(x._id || '').trim() === target ||
+        String(x.code || '').trim() === target ||
+        String(x.waybill || '').trim() === target ||
+        String(x.id || '').replace(/^#/, '').trim() === cleanTarget ||
+        String(x._id || '').replace(/^#/, '').trim() === cleanTarget ||
+        String(x.code || '').replace(/^#/, '').trim() === cleanTarget ||
+        String(x.waybill || '').replace(/^#/, '').trim() === cleanTarget
+    )) || null;
+}
+
 function openWaybillModal(id) {
     const store = getBlockStore();
-    const s = (Array.isArray(store.shipments) ? store.shipments : []).find(x => x && (x.id || x._id) === id);
+    const s = findShipmentByAnyId(store.shipments, id);
     if (!s) return;
 
     const wbIdEl = document.getElementById('wbId');
@@ -8483,15 +8499,24 @@ function openWaybillModal(id) {
     const wbCityEl = document.getElementById('wbCity');
     const wbAddressEl = document.getElementById('wbAddress');
     const wbAmountEl = document.getElementById('wbAmount');
+    const wbNotesEl = document.getElementById('wbNotes');
+    const wbReasonEl = document.getElementById('wbReason');
 
-    if (wbIdEl) wbIdEl.innerText = "#" + (s.id || s._id);
+    const merchantName = s.merchant?.name || s.merchant?.username || s.merchant || s.merchantName || '-';
+    const displayRef = s.code || s.waybill || s.id || s._id || '-';
+    const originalNote = s.originalNotes ?? s.remarks ?? s.description ?? s.product ?? s.note ?? s.notes ?? '-';
+    const statusReason = s.statusReason || s.reason || s.statusNote || s.returnReason || s.rejectReason || '';
+
+    if (wbIdEl) wbIdEl.innerText = "#" + String(displayRef).replace(/^#/, '');
     if (wbDateEl) wbDateEl.innerText = s.date || '-';
-    if (wbMerchantEl) wbMerchantEl.innerText = s.merchant || '-';
+    if (wbMerchantEl) wbMerchantEl.innerText = merchantName;
     if (wbCustomerEl) wbCustomerEl.innerText = s.customer || s.recipientName || '-';
-    if (wbPhoneEl) wbPhoneEl.innerText = s.phone || '-';
-    if (wbCityEl) wbCityEl.innerText = s.city || '-';
-    if (wbAddressEl) wbAddressEl.innerText = s.address || '-';
-    if (wbAmountEl) wbAmountEl.innerText = (s.amount ?? s.cost ?? 0) + " ج.م";
+    if (wbPhoneEl) wbPhoneEl.innerText = s.phone || s.customerPhone || '-';
+    if (wbCityEl) wbCityEl.innerText = s.city || s.governorate || '-';
+    if (wbAddressEl) wbAddressEl.innerText = s.address || s.detailedAddress || '-';
+    if (wbAmountEl) wbAmountEl.innerText = (s.amount ?? s.cod ?? s.cost ?? 0) + " ج.م";
+    if (wbNotesEl) wbNotesEl.innerText = statusReason && String(originalNote).trim() === String(statusReason).trim() ? '-' : originalNote;
+    if (wbReasonEl) wbReasonEl.innerText = statusReason || '-';
 
     document.getElementById('waybillModal')?.classList.remove('hidden');
 }
@@ -8504,20 +8529,23 @@ window.closeWaybillModal = closeWaybillModal;
 
 function openTrackingModal(id) {
     const store = getBlockStore();
-    const s = (Array.isArray(store.shipments) ? store.shipments : []).find(x => x && (x.id || x._id) === id);
+    const s = findShipmentByAnyId(store.shipments, id);
     if (!s) return;
 
     const titleEl = document.getElementById('trackWaybillTitle');
     const infoEl = document.getElementById('trackCustomerInfo');
-    if (titleEl) titleEl.innerText = "رقم البوليصة: #" + (s.id || s._id);
-    if (infoEl) infoEl.innerText = `العميل: ${s.customer || s.recipientName || '-'} | الهاتف: ${s.phone || '-'}`;
+    const displayRef = s.code || s.waybill || s.id || s._id || '-';
+    const statusReason = s.statusReason || s.reason || s.statusNote || s.returnReason || s.rejectReason || '';
+
+    if (titleEl) titleEl.innerText = "رقم البوليصة: #" + String(displayRef).replace(/^#/, '');
+    if (infoEl) infoEl.innerText = `العميل: ${s.customer || s.recipientName || '-'} | الهاتف: ${s.phone || s.customerPhone || '-'}`;
 
     const container = document.getElementById('adminTimelineContainer');
     if (container) {
         container.innerHTML = `
             <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-emerald-100"></span><div class="font-bold text-slate-800">تم تسجيل الأوردر</div><p class="text-[10px] text-slate-500">${escapeBlockHtml(s.date || '')}</p></div>
             <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.warehouseReceived ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-amber-400'}"></span><div class="font-bold text-slate-800">استلام المخزن وتجهيز خط السير</div></div>
-            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.status === 'تم التسليم' ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-blue-500 animate-pulse'}"></span><div class="font-bold text-slate-800">حالة الشحنة الحالية: ${escapeBlockHtml(s.status || 'قيد الانتظار')}</div></div>
+            <div class="relative"><span class="absolute -right-6 top-1 w-3 h-3 rounded-full ${s.status === 'تم التسليم' ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-blue-500 animate-pulse'}"></span><div class="font-bold text-slate-800">حالة الشحنة الحالية: ${escapeBlockHtml(s.status || 'قيد الانتظار')}</div>${statusReason ? `<p class="text-[11px] text-rose-600 font-semibold mt-0.5">السبب: ${escapeBlockHtml(statusReason)}</p>` : ''}</div>
         `;
     }
     document.getElementById('trackingModal')?.classList.remove('hidden');
@@ -8568,7 +8596,6 @@ function closeAddCourierModal() {
     }
 }
 window.closeAddCourierModal = closeAddCourierModal;
-
 async function saveSystemSettings(event) {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
     const ownerName = document.getElementById('settingsOwnerName')?.value;
