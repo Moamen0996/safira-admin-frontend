@@ -8701,6 +8701,9 @@ window.openAddMerchantModal = openAddMerchantModal;
 
 function closeAddMerchantModal() {
     document.getElementById('addMerchantModal')?.classList.add('hidden');
+    window.__pendingExternalMerchantConversion = null;
+    const extEl = document.getElementById('convertingExternalMerchantName');
+    if (extEl) extEl.value = '';
 }
 window.closeAddMerchantModal = closeAddMerchantModal;
 
