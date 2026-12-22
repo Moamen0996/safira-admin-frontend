@@ -798,9 +798,10 @@
                 <div class="text-xl font-bold text-slate-800">قائمة التجار النشطين في المنظومة</div>
                 <p class="text-xs text-slate-500">إدارة التجار المعتمدين وتعديل أرصدتهم وبياناتهم</p>
             </div>
-            <button onclick="openAddMerchantModal()" class="bg-safira-600 hover:bg-safira-700 text-white font-bold text-xs px-5 py-3 rounded-xl transition shadow-md flex items-center gap-2">
-                <i class="fa-solid fa-store"></i> إضافة تاجر جديد سحابياً
-            </button>
+            <input type="hidden" id="convertingExternalMerchantName" value="">
+<button type="button" onclick="window.__pendingExternalMerchantConversion = null; const _ext = document.getElementById('convertingExternalMerchantName'); if (_ext) _ext.value = ''; openAddMerchantModal();" class="bg-safira-600 hover:bg-safira-700 text-white font-bold text-xs px-5 py-3 rounded-xl transition shadow-md flex items-center gap-2">
+    <i class="fa-solid fa-store"></i> إضافة تاجر جديد سحابياً
+</button>
         </div>
 
         <!-- 🔍 شريط البحث والفلترة لجدول التجار -->
