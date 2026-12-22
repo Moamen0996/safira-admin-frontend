@@ -5847,30 +5847,34 @@ window.renderMerchantsSection = renderMerchantsSection;
 
 window.openMerchantCardDetails = function (merchantName, isUnregistered) {
     const store = getReturnsStore();
+    const targetName = String(merchantName || '').trim();
+
     if (isUnregistered) {
         const externalShipments = (Array.isArray(store.shipments) ? store.shipments : []).filter(s => {
             if (!s || s.isDeleted) return false;
-            const mVal = typeof s.merchant === 'object' && s.merchant ? (s.merchant.name || s.merchant.username) : s.merchant;
-            return (s.customMerchant && s.customMerchant === merchantName) || (mVal && mVal === merchantName);
+            const mVal = typeof s.merchant === 'object' && s.merchant
+                ? (s.merchant.name || s.merchant.username)
+                : s.merchant;
+            return (s.customMerchant && String(s.customMerchant).trim() === targetName)
+                || (mVal && String(mVal).trim() === targetName);
         });
 
         let totalAmount = 0;
         let totalShip = 0;
         externalShipments.forEach(s => {
-            totalAmount += Number(s.amount || s.total || 0) || 0;
-            totalShip += Number(s.ship || s.mShip || 0) || 0;
+            totalAmount += Number(s.amount || s.total || s.cod || 0) || 0;
+            totalShip += Number(s.ship || s.mShip || s.shippingFee || 0) || 0;
         });
 
-        const savedPhone = localStorage.getItem(`ext_merchant_phone_${merchantName}`)
-            || externalShipments.find(s => s.phone || s.merchantPhone)?.phone
+        const savedPhone = localStorage.getItem(`ext_merchant_phone_${targetName}`)
+            || externalShipments.find(s => s && (s.phone || s.merchantPhone))?.phone
             || '';
 
         const modalId = 'externalMerchantModal';
-        const existingModal = document.getElementById(modalId);
-        if (existingModal) existingModal.remove();
+        document.getElementById(modalId)?.remove();
 
-        const safeMerchantJs = escapeJsSingleArg(merchantName);
-        const safeMerchantHtml = escapeReturnHtml(merchantName);
+        const safeMerchantJs = escapeJsSingleArg(targetName);
+        const safeMerchantHtml = escapeReturnHtml(targetName);
 
         const modalHTML = `
             <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
@@ -5936,7 +5940,7 @@ window.openMerchantCardDetails = function (merchantName, isUnregistered) {
                                             <td class="p-2 font-bold">${escapeReturnHtml(s.waybill || s.id || '-')}</td>
                                             <td class="p-2 text-slate-500">${escapeReturnHtml(s.date || s.createdAt || 'وقت سابق')}</td>
                                             <td class="p-2">${escapeReturnHtml(s.customer || s.clientName || '-')} (${escapeReturnHtml(s.city || '-')})</td>
-                                            <td class="p-2 text-emerald-600 font-bold">${escapeReturnHtml(s.amount || s.total || 0)} ج.م</td>
+                                            <td class="p-2 text-emerald-600 font-bold">${escapeReturnHtml(s.amount || s.total || s.cod || 0)} ج.م</td>
                                         </tr>
                                     `;
                                     }).join('') : `<tr><td colspan="4" class="text-center py-4 text-slate-400">لا توجد شحنات مسجلة</td></tr>`}
@@ -5957,55 +5961,178 @@ window.openMerchantCardDetails = function (merchantName, isUnregistered) {
             </div>
         `;
         document.body.insertAdjacentHTML('beforeend', modalHTML);
-    } else {
-        const merchantObj = (Array.isArray(store.merchants) ? store.merchants : []).find(m => m && m.name === merchantName);
-        if (merchantObj && typeof openMerchantProfile === 'function') {
-            openMerchantProfile(merchantObj.id);
-        }
-    }
-};
-
-// دالة حفظ رقم هاتف التاجر الخارجي
-window.saveExternalMerchantPhone = function (merchantName) {
-    const phoneInput = document.getElementById('extMerchantPhoneInput');
-    if (!phoneInput) return;
-    const phoneVal = phoneInput.value.trim();
-    try {
-        localStorage.setItem(`ext_merchant_phone_${merchantName}`, phoneVal);
-    } catch (e) {}
-    notifyReturnAction(`تم حفظ رقم هاتف التاجر (${merchantName}) بنجاح`, "success");
-};
-
-// دالة تحويل التاجر الخارجي إلى تاجر مسجل رسمي في المنظومة
-window.convertExternalMerchantToRegistered = function (merchantName) {
-    const store = getReturnsStore();
-    const phoneInput = document.getElementById('extMerchantPhoneInput');
-    const phoneVal = phoneInput ? phoneInput.value.trim() : '';
-
-    if (!Array.isArray(store.merchants)) store.merchants = [];
-
-    if (store.merchants.some(m => m && m.name === merchantName)) {
-        notifyReturnAction("هذا التاجر مسجل بالفعل في المنظومة!", "error");
         return;
     }
 
-    const newMerchant = {
-        id: Date.now(),
-        name: merchantName,
-        phone: phoneVal || 'غير محدد',
-        username: String(merchantName || '').replace(/\s+/g, '').toLowerCase()
+    const merchants = Array.isArray(store.merchants) ? store.merchants : [];
+    const merchantObj = merchants.find(m => m && (
+        String(m.name || '').trim() === targetName ||
+        String(m.username || '').trim() === targetName ||
+        String(m.id || '') === targetName ||
+        String(m._id || '') === targetName
+    ));
+
+    if (!merchantObj) {
+        if (typeof notifyReturnAction === 'function') {
+            notifyReturnAction('تعذر العثور على بيانات التاجر المسجل', 'error');
+        }
+        return;
+    }
+
+    const merchantKey = merchantObj.id || merchantObj._id;
+    if (typeof openMerchantProfile === 'function') {
+        openMerchantProfile(merchantKey);
+    } else if (typeof openMerchantDetailsModal === 'function') {
+        openMerchantDetailsModal(merchantKey);
+    }
+};
+
+// حفظ رقم هاتف التاجر الخارجي
+window.saveExternalMerchantPhone = function (merchantName) {
+    const phoneInput = document.getElementById('extMerchantPhoneInput');
+    if (!phoneInput) return;
+    const targetName = String(merchantName || '').trim();
+    const phoneVal = phoneInput.value.trim();
+    try {
+        localStorage.setItem(`ext_merchant_phone_${targetName}`, phoneVal);
+    } catch (e) {}
+    if (typeof notifyReturnAction === 'function') {
+        notifyReturnAction(`تم حفظ رقم هاتف التاجر (${targetName}) بنجاح`, 'success');
+    }
+};
+
+// فتح فورم تسجيل/استكمال بيانات التاجر الخارجي وتجهيز ربط شحناته
+window.convertExternalMerchantToRegistered = function (merchantName) {
+    const store = getReturnsStore();
+    const targetName = String(merchantName || '').trim();
+    const phoneInput = document.getElementById('extMerchantPhoneInput');
+    const phoneVal = phoneInput ? phoneInput.value.trim() : '';
+
+    const merchants = Array.isArray(store.merchants) ? store.merchants : [];
+    const existing = merchants.find(m => m && String(m.name || '').trim() === targetName);
+    if (existing) {
+        document.getElementById('externalMerchantModal')?.remove();
+        if (typeof notifyReturnAction === 'function') {
+            notifyReturnAction('هذا التاجر مسجل بالفعل في المنظومة!', 'error');
+        }
+        const key = existing.id || existing._id;
+        if (typeof openMerchantProfile === 'function') openMerchantProfile(key);
+        return;
+    }
+
+    document.getElementById('externalMerchantModal')?.remove();
+
+    window.__pendingExternalMerchantConversion = {
+        externalName: targetName,
+        phone: phoneVal
     };
 
-    store.merchants.unshift(newMerchant);
-    saveDataSafe();
-    notifyReturnAction(`تم تحويل وتسجيل التاجر (${merchantName}) بنجاح!`, "success");
+    if (typeof openAddMerchantModal === 'function') {
+        openAddMerchantModal();
+    }
 
-    const modal = document.getElementById('externalMerchantModal');
-    if (modal) modal.remove();
+    const nameEl = document.getElementById('merchantNameInput') || document.getElementById('newMerchantName');
+    const phoneEl = document.getElementById('merchantPhoneInput') || document.getElementById('newMerchantPhone');
+    const userEl = document.getElementById('merchantUsernameInput') || document.getElementById('newMerchantUsername');
+    const extSourceEl = document.getElementById('convertingExternalMerchantName');
+
+    if (nameEl) nameEl.value = targetName;
+    if (phoneEl) phoneEl.value = phoneVal;
+    if (userEl && !userEl.value) {
+        userEl.value = targetName.replace(/\s+/g, '').toLowerCase();
+    }
+    if (extSourceEl) extSourceEl.value = targetName;
+};
+
+// إتمام تسجيل التاجر سحابياً وربط شحناته القديمة بدون فقدانها
+window.finalizeMerchantConversion = async function (merchantPayload = {}) {
+    const store = getReturnsStore();
+    if (!Array.isArray(store.merchants)) store.merchants = [];
+
+    const pending = window.__pendingExternalMerchantConversion || null;
+    const cleanName = String(merchantPayload.name || pending?.externalName || '').trim();
+    if (!cleanName) return null;
+
+    const externalName = String(merchantPayload.externalName || pending?.externalName || cleanName).trim();
+
+    let savedMerchant = {
+        id: merchantPayload.id || merchantPayload._id || Date.now(),
+        name: cleanName,
+        phone: String(merchantPayload.phone || pending?.phone || '').trim() || 'غير محدد',
+        username: String(merchantPayload.username || cleanName.replace(/\s+/g, '').toLowerCase()),
+        commercialRegister: merchantPayload.commercialRegister || '',
+        activityType: merchantPayload.activityType || '',
+        status: 'active'
+    };
+
+    let cloudOk = false;
+    if (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) {
+        try {
+            const base = String(API_BASE_URL).replace(/\/+$/, '');
+            const res = await fetch(`${base}/merchants`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(savedMerchant)
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => null);
+                const serverMerchant = data?.merchant || data?.data || data;
+                if (serverMerchant && (serverMerchant._id || serverMerchant.id)) {
+                    const resolvedId = serverMerchant._id || serverMerchant.id;
+                    savedMerchant = { ...savedMerchant, ...serverMerchant, id: resolvedId, _id: resolvedId };
+                }
+                cloudOk = true;
+            }
+        } catch (e) {
+            console.warn('Merchant cloud save failed:', e);
+        }
+    }
+
+    if (Array.isArray(store.shipments)) {
+        store.shipments.forEach(s => {
+            if (!s || s.isDeleted) return;
+            const mVal = typeof s.merchant === 'object' && s.merchant
+                ? (s.merchant.name || s.merchant.username)
+                : s.merchant;
+            const matches = (s.customMerchant && String(s.customMerchant).trim() === externalName)
+                || (mVal && String(mVal).trim() === externalName);
+            if (matches) {
+                s.merchantId = savedMerchant.id;
+                s.merchant = savedMerchant.name;
+                delete s.customMerchant;
+            }
+        });
+    }
+
+    const existingIdx = store.merchants.findIndex(m => m && (
+        String(m.name || '').trim() === cleanName ||
+        (m.id && String(m.id) === String(savedMerchant.id)) ||
+        (m._id && String(m._id) === String(savedMerchant.id))
+    ));
+
+    if (existingIdx >= 0) {
+        store.merchants[existingIdx] = { ...store.merchants[existingIdx], ...savedMerchant };
+    } else {
+        store.merchants.unshift(savedMerchant);
+    }
+
+    window.__pendingExternalMerchantConversion = null;
+    if (typeof saveDataSafe === 'function') saveDataSafe();
 
     if (typeof renderMerchantsSection === 'function') {
         renderMerchantsSection();
     }
+
+    if (typeof notifyReturnAction === 'function') {
+        notifyReturnAction(
+            cloudOk
+                ? `تم تسجيل التاجر (${savedMerchant.name}) وحفظه سحابياً بنجاح!`
+                : `تم تسجيل التاجر محلياً؛ تأكد من اتصال السيرفر لعدم ضياعه بعد التحديث`,
+            cloudOk ? 'success' : 'warning'
+        );
+    }
+
+    return savedMerchant;
 };
 
 // ===== نظام مرتجعات المخزن - كامل وجاهز =====
