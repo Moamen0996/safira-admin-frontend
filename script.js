@@ -7173,14 +7173,38 @@ async function handleMerchantSubmit(event) {
         status: 'active'
     };
 
-    let existingIndex = -1;
+    const normalizeKey = v => String(v ?? '').trim().toLowerCase();
+
+    const relinkShipmentsToMerchant = (targetStore, merchantIdVal, merchantNameVal, externalNameVal) => {
+        if (!targetStore || !Array.isArray(targetStore.shipments) || !externalNameVal) return;
+        const extKey = normalizeKey(externalNameVal);
+        const idStr = merchantIdVal ? String(merchantIdVal) : '';
+
+        targetStore.shipments.forEach(s => {
+            if (!s || s.isDeleted) return;
+            const mVal = typeof s.merchant === 'object' && s.merchant
+                ? (s.merchant.name || s.merchant.username || s.merchant.storeName)
+                : s.merchant;
+            const matches =
+                (s.customMerchant && normalizeKey(s.customMerchant) === extKey) ||
+                (mVal && normalizeKey(mVal) === extKey) ||
+                (s.merchantName && normalizeKey(s.merchantName) === extKey);
+
+            if (matches) {
+                if (idStr) s.merchantId = idStr;
+                s.merchant = merchantNameVal || externalNameVal;
+                delete s.customMerchant;
+            }
+        });
+    };
+
     if (store && typeof store === 'object') {
         if (!Array.isArray(store.merchants)) store.merchants = [];
 
-        existingIndex = store.merchants.findIndex(
+        const existingIndex = store.merchants.findIndex(
             m => m && (
-                String(m.name || '').trim() === name ||
-                (username && String(m.username || '').trim() === username)
+                normalizeKey(m.name) === normalizeKey(name) ||
+                (username && normalizeKey(m.username) === normalizeKey(username))
             )
         );
 
@@ -7193,6 +7217,10 @@ async function handleMerchantSubmit(event) {
             store.merchants[existingIndex] = merchantRecord;
         } else {
             store.merchants.unshift(merchantRecord);
+        }
+
+        if (pendingExtName) {
+            relinkShipmentsToMerchant(store, merchantRecord.id, name, pendingExtName);
         }
 
         if (typeof saveDataSafe === 'function') {
@@ -7233,6 +7261,10 @@ async function handleMerchantSubmit(event) {
         const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
         const payload = { name, phone, username, shippingType };
         if (pass) payload.pass = pass;
+        if (pendingExtName) {
+            payload.externalMerchantName = pendingExtName;
+            payload.oldMerchantName = pendingExtName;
+        }
 
         const res = await fetch(endpoint, {
             method: 'POST',
@@ -7243,7 +7275,7 @@ async function handleMerchantSubmit(event) {
         if (res.ok) {
             const data = await res.json().catch(() => null);
             const serverMerchant = data?.merchant || data?.data || data;
-            const resolvedId = serverMerchant?._id || serverMerchant?.id || merchantRecord.id;
+            const resolvedId = String(serverMerchant?._id || serverMerchant?.id || data?.id || merchantRecord.id);
 
             merchantRecord = {
                 ...merchantRecord,
@@ -7253,50 +7285,52 @@ async function handleMerchantSubmit(event) {
                 shippingType: serverMerchant?.shippingType || shippingType
             };
 
-            if (store && typeof store === 'object') {
-                if (!Array.isArray(store.merchants)) store.merchants = [];
-                const idx = store.merchants.findIndex(
+            const activeStore = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+            if (activeStore && typeof activeStore === 'object') {
+                if (!Array.isArray(activeStore.merchants)) activeStore.merchants = [];
+                const idx = activeStore.merchants.findIndex(
                     m => m && (
-                        String(m.name || '').trim() === name ||
-                        (username && String(m.username || '').trim() === username) ||
-                        String(m.id || m._id || '') === String(resolvedId)
+                        normalizeKey(m.name) === normalizeKey(name) ||
+                        (username && normalizeKey(m.username) === normalizeKey(username)) ||
+                        String(m.id || m._id || '') === resolvedId
                     )
                 );
-                if (idx >= 0) store.merchants[idx] = merchantRecord;
-                else store.merchants.unshift(merchantRecord);
+                if (idx >= 0) activeStore.merchants[idx] = merchantRecord;
+                else activeStore.merchants.unshift(merchantRecord);
 
-                if (Array.isArray(store.shipments) && pendingExtName) {
-                    store.shipments.forEach(s => {
-                        if (!s || s.isDeleted) return;
-                        const mVal = typeof s.merchant === 'object' && s.merchant
-                            ? (s.merchant.name || s.merchant.username)
-                            : s.merchant;
-                        const matches = (s.customMerchant && String(s.customMerchant).trim() === pendingExtName)
-                            || (mVal && String(mVal).trim() === pendingExtName);
-                        if (matches) {
-                            s.merchantId = resolvedId;
-                            s.merchant = name || pendingExtName;
-                            delete s.customMerchant;
-                        }
-                    });
+                if (pendingExtName) {
+                    relinkShipmentsToMerchant(activeStore, resolvedId, name, pendingExtName);
                 }
 
                 if (typeof saveDataSafe === 'function') {
                     try { saveDataSafe(); } catch (e) {}
                 } else if (typeof saveData === 'function') {
-                    try { saveData(store); } catch (e) {}
+                    try { saveData(activeStore); } catch (e) {}
+                }
+            }
+
+            if (typeof notifyMerchantAction === 'function') {
+                notifyMerchantAction('تم الحفظ السحابي للتاجر ونوع الشحن بنجاح ☁️🚀', 'success');
+            }
+
+            if (typeof loadCloudData === 'function') {
+                await loadCloudData();
+            }
+
+            // إعادة تأكيد الربط بعد المزامنة السحابية ثم تصفير مرجع التحويل
+            const syncedStore = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+            if (syncedStore && pendingExtName) {
+                relinkShipmentsToMerchant(syncedStore, resolvedId, name, pendingExtName);
+                if (typeof saveDataSafe === 'function') {
+                    try { saveDataSafe(); } catch (e) {}
+                } else if (typeof saveData === 'function') {
+                    try { saveData(syncedStore); } catch (e) {}
                 }
             }
 
             window.__pendingExternalMerchantConversion = null;
             if (extInputEl) extInputEl.value = '';
 
-            if (typeof notifyMerchantAction === 'function') {
-                notifyMerchantAction('تم الحفظ السحابي للتاجر ونوع الشحن بنجاح ☁️🚀', 'success');
-            }
-            if (typeof loadCloudData === 'function') {
-                await loadCloudData();
-            }
             if (typeof renderMerchantTable === 'function') renderMerchantTable();
             if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
         } else {
