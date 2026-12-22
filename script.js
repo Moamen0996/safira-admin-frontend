@@ -1076,8 +1076,24 @@ function renderShipmentsTable() {
 
         const amountVal = parseNumericAmount(s.amount ?? s.cod ?? s.cost ?? s.total, 0);
         const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
-        const notesVal = s.notes || s.note || s.remarks || '-';
-        const statusReason = s.statusReason || s.statusNote || s.returnReason || s.rejectReason || s.deliveryNote || s.customerFeedback || s.customerOpinion || '';
+
+        // فصل الملاحظات الأصلية عن سبب تغيير الحالة
+        const rawNotes = s.originalNotes ?? s.remarks ?? s.description ?? s.product ?? s.note ?? s.notes ?? '-';
+        const statusReason =
+            s.statusReason ||
+            s.reason ||
+            s.statusNote ||
+            s.returnReason ||
+            s.rejectReason ||
+            s.deliveryNote ||
+            s.customerFeedback ||
+            s.customerOpinion ||
+            '';
+
+        const notesVal =
+            statusReason && String(rawNotes).trim() === String(statusReason).trim()
+                ? '-'
+                : (rawNotes || '-');
 
         const isReturned = statusLabel.includes('مرتجع') || statusLabel.includes('رفض') || statusLabel.includes('رفض الاستلام') || statusLabel.includes('ملغي');
         const isDelivered = statusLabel.includes('تم التسليم');
