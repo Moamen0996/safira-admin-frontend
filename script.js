@@ -7136,100 +7136,186 @@ function closeRejectMerchantModal() {
 }
 window.closeRejectMerchantModal = closeRejectMerchantModal;
 
-// دالة شاملة لحفظ أو تحديث بيانات التاجر مع نوع الشحن
-function handleMerchantsSubmit(event) {
+async function handleMerchantSubmit(event) {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
 
     const nameInput = document.getElementById('merchantName');
     const phoneInput = document.getElementById('merchantPhone');
     const usernameInput = document.getElementById('merchantUsername');
+    const passwordInput = document.getElementById('merchantPassword');
     const shippingTypeSelect = document.getElementById('merchantShippingType');
+    const extInputEl = document.getElementById('convertingExternalMerchantName');
 
-    if (!nameInput || !phoneInput) return;
+    const name = nameInput ? nameInput.value.trim() : '';
+    const phone = phoneInput ? phoneInput.value.trim() : '';
+    const username = (usernameInput && usernameInput.value.trim()) ? usernameInput.value.trim() : name;
+    const pass = passwordInput ? passwordInput.value : '';
+    const shippingType = shippingTypeSelect ? shippingTypeSelect.value : 'inclusive';
 
-    const merchantData = {
-        name: nameInput.value.trim(),
-        phone: phoneInput.value.trim(),
-        username: usernameInput ? usernameInput.value.trim() : nameInput.value.trim(),
-        shippingType: shippingTypeSelect ? shippingTypeSelect.value : 'inclusive'
-    };
+    if (!name) {
+        if (typeof notifyMerchantAction === 'function') {
+            notifyMerchantAction('يرجى إدخال اسم التاجر', 'error');
+        }
+        return;
+    }
+
+    const pendingExt = window.__pendingExternalMerchantConversion || null;
+    const extInputName = extInputEl ? extInputEl.value.trim() : '';
+    const pendingExtName = String(pendingExt?.externalName || extInputName || '').trim();
 
     const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
+    let merchantRecord = {
+        id: Date.now(),
+        name,
+        phone,
+        username,
+        shippingType,
+        status: 'active'
+    };
+
+    let existingIndex = -1;
     if (store && typeof store === 'object') {
         if (!Array.isArray(store.merchants)) store.merchants = [];
 
-        const existingIndex = store.merchants.findIndex(
-            m => m && (m.name === merchantData.name || m.username === merchantData.username)
+        existingIndex = store.merchants.findIndex(
+            m => m && (
+                String(m.name || '').trim() === name ||
+                (username && String(m.username || '').trim() === username)
+            )
         );
+
         if (existingIndex >= 0) {
-            store.merchants[existingIndex] = { ...store.merchants[existingIndex], ...merchantData };
+            merchantRecord = {
+                ...store.merchants[existingIndex],
+                ...merchantRecord,
+                id: store.merchants[existingIndex].id || store.merchants[existingIndex]._id || merchantRecord.id
+            };
+            store.merchants[existingIndex] = merchantRecord;
         } else {
-            store.merchants.push(merchantData);
+            store.merchants.unshift(merchantRecord);
         }
-        if (typeof saveData === 'function') {
+
+        if (typeof saveDataSafe === 'function') {
+            try { saveDataSafe(); } catch (e) {}
+        } else if (typeof saveData === 'function') {
             try { saveData(store); } catch (e) {}
         }
     }
 
-    const modal = document.getElementById('addMerchantModal');
-    if (modal) {
-        modal.classList.add('hidden');
-        modal.style.display = 'none';
+    if (typeof closeAddMerchantModal === 'function') {
+        closeAddMerchantModal();
+    } else {
+        const modal = document.getElementById('addMerchantModal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.style.display = 'none';
+        }
     }
-
-    const apiBase = resolveMerchantApiBase();
-    const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
-    fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(merchantData)
-    }).catch(err => console.log("Merchant sync note:", err));
-
-    alert('تم حفظ بيانات التاجر ونوع الشحن بنجاح');
 
     if (typeof renderMerchantTable === 'function') renderMerchantTable();
     if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
-}
-window.handleMerchantsSubmit = handleMerchantsSubmit;
-
-async function handleMerchantSubmit(event) {
-    if (event && typeof event.preventDefault === 'function') event.preventDefault();
-
-    const name = document.getElementById('merchantName')?.value?.trim() || '';
-    const phone = document.getElementById('merchantPhone')?.value?.trim() || '';
-    const username = document.getElementById('merchantUsername')?.value?.trim() || '';
-    const pass = document.getElementById('merchantPassword')?.value || '';
-
-    const store = (typeof appData !== 'undefined' && appData) ? appData : window.appData;
-    const newMerchant = { id: Date.now(), name, phone, username };
-    if (store) {
-        if (!Array.isArray(store.merchants)) store.merchants = [];
-        store.merchants.unshift(newMerchant);
+    if (typeof notifyMerchantAction === 'function') {
+        notifyMerchantAction('تم حفظ بيانات التاجر محلياً، جاري المزامنة...', 'success');
     }
 
-    if (typeof closeAddMerchantModal === 'function') closeAddMerchantModal();
-    if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
-    notifyMerchantAction("تم إضافة التاجر محلياً، جاري المزامنة...", "success");
-
     try {
-        const apiBase = resolveMerchantApiBase();
+        const apiBase = typeof resolveMerchantApiBase === 'function'
+            ? resolveMerchantApiBase()
+            : (typeof API_BASE_URL !== 'undefined' ? String(API_BASE_URL).replace(/\/+$/, '') : '');
+
+        if (!apiBase) {
+            if (typeof notifyMerchantAction === 'function') {
+                notifyMerchantAction('تم الحفظ محلياً (لم يتم العثور على رابط API)', 'warning');
+            }
+            return merchantRecord;
+        }
+
         const endpoint = apiBase.endsWith('/api') ? `${apiBase}/merchants` : `${apiBase}/api/merchants`;
+        const payload = { name, phone, username, shippingType };
+        if (pass) payload.pass = pass;
+
         const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, phone, username, pass })
+            body: JSON.stringify(payload)
         });
+
         if (res.ok) {
-            notifyMerchantAction("تم الحفظ السحابي للتاجر بنجاح ☁️🚀", "success");
-            if (typeof loadCloudData === 'function') loadCloudData();
+            const data = await res.json().catch(() => null);
+            const serverMerchant = data?.merchant || data?.data || data;
+            const resolvedId = serverMerchant?._id || serverMerchant?.id || merchantRecord.id;
+
+            merchantRecord = {
+                ...merchantRecord,
+                ...(serverMerchant && typeof serverMerchant === 'object' ? serverMerchant : {}),
+                id: resolvedId,
+                _id: resolvedId,
+                shippingType: serverMerchant?.shippingType || shippingType
+            };
+
+            if (store && typeof store === 'object') {
+                if (!Array.isArray(store.merchants)) store.merchants = [];
+                const idx = store.merchants.findIndex(
+                    m => m && (
+                        String(m.name || '').trim() === name ||
+                        (username && String(m.username || '').trim() === username) ||
+                        String(m.id || m._id || '') === String(resolvedId)
+                    )
+                );
+                if (idx >= 0) store.merchants[idx] = merchantRecord;
+                else store.merchants.unshift(merchantRecord);
+
+                if (Array.isArray(store.shipments) && pendingExtName) {
+                    store.shipments.forEach(s => {
+                        if (!s || s.isDeleted) return;
+                        const mVal = typeof s.merchant === 'object' && s.merchant
+                            ? (s.merchant.name || s.merchant.username)
+                            : s.merchant;
+                        const matches = (s.customMerchant && String(s.customMerchant).trim() === pendingExtName)
+                            || (mVal && String(mVal).trim() === pendingExtName);
+                        if (matches) {
+                            s.merchantId = resolvedId;
+                            s.merchant = name || pendingExtName;
+                            delete s.customMerchant;
+                        }
+                    });
+                }
+
+                if (typeof saveDataSafe === 'function') {
+                    try { saveDataSafe(); } catch (e) {}
+                } else if (typeof saveData === 'function') {
+                    try { saveData(store); } catch (e) {}
+                }
+            }
+
+            window.__pendingExternalMerchantConversion = null;
+            if (extInputEl) extInputEl.value = '';
+
+            if (typeof notifyMerchantAction === 'function') {
+                notifyMerchantAction('تم الحفظ السحابي للتاجر ونوع الشحن بنجاح ☁️🚀', 'success');
+            }
+            if (typeof loadCloudData === 'function') {
+                await loadCloudData();
+            }
+            if (typeof renderMerchantTable === 'function') renderMerchantTable();
+            if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
         } else {
-            notifyMerchantAction("فشل الحفظ على السيرفر", "error");
+            if (typeof notifyMerchantAction === 'function') {
+                notifyMerchantAction('فشل الحفظ على السيرفر', 'error');
+            }
         }
     } catch (err) {
-        notifyMerchantAction("خطأ في الاتصال بالباك إند", "error");
+        console.warn('Merchant sync error:', err);
+        if (typeof notifyMerchantAction === 'function') {
+            notifyMerchantAction('خطأ في الاتصال بالباك إند', 'error');
+        }
     }
+
+    return merchantRecord;
 }
+
 window.handleMerchantSubmit = handleMerchantSubmit;
+window.handleMerchantsSubmit = handleMerchantSubmit;
 
 function openMerchantProfile(merchantId) {
     window.currentSelectedMerchantId = merchantId;
