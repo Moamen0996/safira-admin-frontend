@@ -2792,30 +2792,225 @@ function getMerchantWarehouseReturns(store, merchantRef) {
     });
 }
 
+function _merchantTabEsc(v) {
+    if (typeof escapeMerchantText === 'function') return escapeMerchantText(v);
+    return String(v ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[m]));
+}
+
+function _resolveMerchantRefSets(store, merchantRef) {
+    const norm = v => String(v ?? '').trim().toLowerCase();
+    const merchantObj = (typeof resolveMerchantObject === 'function')
+        ? resolveMerchantObject(store, merchantRef)
+        : null;
+
+    const idSet = new Set(
+        [merchantRef, merchantObj?.id, merchantObj?._id]
+            .filter(Boolean)
+            .map(norm)
+    );
+    const nameSet = new Set(
+        [merchantRef, merchantObj?.name, merchantObj?.storeName, merchantObj?.username]
+            .filter(Boolean)
+            .map(norm)
+    );
+    return { merchantObj, idSet, nameSet };
+}
+
+function calculateSingleMerchantAnalytics(store, merchantRef) {
+    const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    const { merchantObj, idSet, nameSet } = _resolveMerchantRefSets(store, merchantRef);
+
+    const merchantShipments = shipments.filter(s => {
+        if (!s || s.isDeleted) return false;
+        const sId = String(
+            s.merchantId || (typeof s.merchant === 'object' && s.merchant ? (s.merchant._id || s.merchant.id) : '') || ''
+        ).trim().toLowerCase();
+        const sName = String(
+            typeof s.merchant === 'object' && s.merchant
+                ? (s.merchant.name || s.merchant.username || s.merchant.storeName)
+                : (s.merchant || s.merchantName || s.customMerchant || '')
+        ).trim().toLowerCase();
+        return (sId && idSet.has(sId)) || (sName && nameSet.has(sName));
+    });
+
+    let total = 0;
+    let returns = 0;
+    let deliveredDues = 0;
+    const regions = {};
+
+    merchantShipments.forEach(s => {
+        total++;
+        const st = String(s.status || '').trim();
+        const isReturn = st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st.includes('مرتجع');
+        if (isReturn) returns++;
+
+        if (st === 'تم التسليم') {
+            const amt = parseFloat(s.amount ?? s.cost ?? s.cod) || 0;
+            const ship = parseFloat(s.mShip ?? s.merchantShipping ?? s.shippingFee) || 0;
+            deliveredDues += (amt - ship);
+        }
+
+        const region = String(s.city || s.governorate || 'غير محدد').trim() || 'غير محدد';
+        if (!regions[region]) regions[region] = { total: 0, returns: 0 };
+        regions[region].total++;
+        if (isReturn) regions[region].returns++;
+    });
+
+    const returnRate = total > 0 ? ((returns / total) * 100).toFixed(1) : '0.0';
+    const regionsReport = Object.keys(regions).map(name => ({
+        name,
+        total: regions[name].total,
+        returns: regions[name].returns,
+        returnRate: regions[name].total > 0 ? ((regions[name].returns / regions[name].total) * 100).toFixed(1) : '0.0'
+    }));
+
+    const logs = Array.isArray(store?.returnLogs) ? store.returnLogs : [];
+    const merchantLogs = logs.filter(l => {
+        if (!l) return false;
+        const ref = String(l.merchantId || l.merchant || '').trim().toLowerCase();
+        return Boolean(ref && (idSet.has(ref) || nameSet.has(ref)));
+    });
+    const totalDeductedFromLogs = merchantLogs.reduce((sum, l) => sum + (parseFloat(l.totalDeducted) || 0), 0);
+    const wallet = parseFloat(merchantObj?.wallet) || 0;
+
+    return {
+        merchantObj,
+        total,
+        returns,
+        returnRate,
+        deliveredDues,
+        totalDeductedFromLogs,
+        wallet,
+        regionsReport
+    };
+}
+window.calculateSingleMerchantAnalytics = calculateSingleMerchantAnalytics;
+
+function renderMerchantFinanceTab() {
+    const panel = document.getElementById('merchantTabFinancePanel');
+    if (!panel) return;
+
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const merchantRef = window.currentSelectedMerchantId || activeReturnMerchant;
+    if (!merchantRef) return;
+
+    const stats = calculateSingleMerchantAnalytics(store, merchantRef);
+    const rateNum = Number(stats.returnRate);
+    const rateBadgeClass = rateNum > 20 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700';
+
+    panel.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="bg-slate-50 border rounded-2xl p-3">
+                <div class="text-[11px] text-slate-500">رصيد المحفظة الحالي</div>
+                <div class="text-base font-black text-slate-800 mt-1">${_merchantTabEsc(stats.wallet.toLocaleString())} ج.م</div>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+                <div class="text-[11px] text-emerald-700">مستحقات التسليمات</div>
+                <div class="text-base font-black text-emerald-800 mt-1">${_merchantTabEsc(stats.deliveredDues.toLocaleString())} ج.م</div>
+            </div>
+            <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3">
+                <div class="text-[11px] text-rose-700">إجمالي خصومات المرتجعات</div>
+                <div class="text-base font-black text-rose-800 mt-1">${_merchantTabEsc(stats.totalDeductedFromLogs.toLocaleString())} ج.م</div>
+            </div>
+            <div class="bg-white border rounded-2xl p-3 flex items-center justify-between">
+                <div>
+                    <div class="text-[11px] text-slate-500">نسبة مرتجع التاجر</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">${_merchantTabEsc(stats.returns)} من ${_merchantTabEsc(stats.total)}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-xl text-xs font-black ${rateBadgeClass}">${_merchantTabEsc(stats.returnRate)}%</span>
+            </div>
+        </div>
+
+        <div class="bg-white border rounded-2xl p-4 space-y-2">
+            <div class="font-bold text-slate-800 text-xs">نسب المرتجعات حسب المحافظة / المنطقة</div>
+            ${stats.regionsReport.length ? `
+                <div class="divide-y max-h-56 overflow-y-auto">
+                    ${stats.regionsReport.map(r => `
+                        <div class="py-2 flex items-center justify-between text-xs">
+                            <div>
+                                <span class="font-bold text-slate-800">${_merchantTabEsc(r.name)}</span>
+                                <span class="text-[10px] text-slate-400 mr-2">(${_merchantTabEsc(r.returns)} / ${_merchantTabEsc(r.total)})</span>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-lg font-bold ${Number(r.returnRate) > 20 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
+                                ${_merchantTabEsc(r.returnRate)}%
+                            </span>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : `<div class="text-slate-400 text-center py-4 text-xs">لا توجد بيانات مناطق كافية لهذا التاجر.</div>`}
+        </div>
+    `;
+}
+window.renderMerchantFinanceTab = renderMerchantFinanceTab;
+
+function ensureMerchantProfileTabs() {
+    const modal = document.getElementById('merchantProfileModal');
+    if (!modal) return;
+
+    ensureMerchantProfileReturnsTab();
+
+    const returnsPanel = document.getElementById('merchantTabReturnsPanel');
+    const tabsBar = document.getElementById('merchantTabOrdersBtn')?.parentElement;
+    if (!returnsPanel || !tabsBar) return;
+
+    if (!document.getElementById('merchantTabFinanceBtn')) {
+        const financeBtn = document.createElement('button');
+        financeBtn.type = 'button';
+        financeBtn.id = 'merchantTabFinanceBtn';
+        financeBtn.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700';
+        financeBtn.textContent = 'الحسابات والتقارير';
+        financeBtn.onclick = () => switchMerchantProfileTab('finance');
+        tabsBar.appendChild(financeBtn);
+    }
+
+    if (!document.getElementById('merchantTabFinancePanel')) {
+        const financePanel = document.createElement('div');
+        financePanel.id = 'merchantTabFinancePanel';
+        financePanel.className = 'hidden space-y-3 text-xs';
+        returnsPanel.parentElement.appendChild(financePanel);
+    }
+}
+window.ensureMerchantProfileTabs = ensureMerchantProfileTabs;
+
 function switchMerchantProfileTab(tabName = 'orders') {
+    ensureMerchantProfileTabs();
+
     const ordersPanel = document.getElementById('merchantTabOrdersPanel');
     const returnsPanel = document.getElementById('merchantTabReturnsPanel');
+    const financePanel = document.getElementById('merchantTabFinancePanel');
+
     const ordersBtn = document.getElementById('merchantTabOrdersBtn');
     const returnsBtn = document.getElementById('merchantTabReturnsBtn');
+    const financeBtn = document.getElementById('merchantTabFinanceBtn');
 
-    const isReturns = tabName === 'returns';
-    if (ordersPanel) ordersPanel.classList.toggle('hidden', isReturns);
-    if (returnsPanel) returnsPanel.classList.toggle('hidden', !isReturns);
+    if (ordersPanel) ordersPanel.classList.toggle('hidden', tabName !== 'orders');
+    if (returnsPanel) returnsPanel.classList.toggle('hidden', tabName !== 'returns');
+    if (financePanel) financePanel.classList.toggle('hidden', tabName !== 'finance');
 
-    if (ordersBtn) {
-        ordersBtn.classList.toggle('bg-safira-600', !isReturns);
-        ordersBtn.classList.toggle('text-white', !isReturns);
-        ordersBtn.classList.toggle('bg-slate-100', isReturns);
-        ordersBtn.classList.toggle('text-slate-700', isReturns);
+    const setBtnStyle = (btn, active, activeClass) => {
+        if (!btn) return;
+        btn.className = active
+            ? `px-4 py-2 rounded-xl text-xs font-bold ${activeClass} text-white`
+            : 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700';
+    };
+
+    setBtnStyle(ordersBtn, tabName === 'orders', 'bg-safira-600');
+    setBtnStyle(returnsBtn, tabName === 'returns', 'bg-rose-600');
+    setBtnStyle(financeBtn, tabName === 'finance', 'bg-slate-800');
+
+    if (tabName === 'returns') {
+        renderMerchantReturnsTab();
+    } else if (tabName === 'finance') {
+        renderMerchantFinanceTab();
+    } else if (tabName === 'orders' && typeof filterSelectedMerchantData === 'function') {
+        filterSelectedMerchantData();
     }
-    if (returnsBtn) {
-        returnsBtn.classList.toggle('bg-rose-600', isReturns);
-        returnsBtn.classList.toggle('text-white', isReturns);
-        returnsBtn.classList.toggle('bg-slate-100', !isReturns);
-        returnsBtn.classList.toggle('text-slate-700', !isReturns);
-    }
-
-    if (isReturns) renderMerchantReturnsTab();
 }
 window.switchMerchantProfileTab = switchMerchantProfileTab;
 
@@ -2830,10 +3025,10 @@ function ensureMerchantProfileReturnsTab() {
     if (!ordersContainer) return;
 
     const tabsBar = document.createElement('div');
-    tabsBar.className = 'flex items-center gap-2 mb-3';
+    tabsBar.className = 'flex flex-wrap items-center gap-2 mb-3';
     tabsBar.innerHTML = `
         <button type="button" id="merchantTabOrdersBtn" onclick="switchMerchantProfileTab('orders')" class="px-4 py-2 rounded-xl text-xs font-bold bg-safira-600 text-white">
-            الأوردرات والمستحقات
+            الشحنات والمستحقات
         </button>
         <button type="button" id="merchantTabReturnsBtn" onclick="switchMerchantProfileTab('returns')" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">
             المرتجعات والإسناد
@@ -2892,8 +3087,10 @@ function ensureMerchantProfileReturnsTab() {
 function updateReturnFinancialSummary() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
-    const returnsList = getMerchantWarehouseReturns(store, merchantRef);
-    const selected = returnsList.filter(s => selectedReturnShipmentIds.has(String(s.id || s._id || s.waybill || '')));
+    const returnsList = (typeof getMerchantWarehouseReturns === 'function')
+        ? getMerchantWarehouseReturns(store, merchantRef)
+        : [];
+    const selected = returnsList.filter(s => selectedReturnShipmentIds.has(String(s.id ?? s._id ?? s.waybill ?? '')));
 
     const totalCod = selected.reduce((sum, s) => sum + (parseFloat(s.amount ?? s.cod ?? s.cost) || 0), 0);
     const totalShip = selected.reduce((sum, s) => sum + (parseFloat(s.mShip ?? s.shippingFee) || 50), 0);
@@ -2931,11 +3128,9 @@ function renderMerchantReturnsTab() {
     const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
     if (!merchantRef) return;
 
-    const esc = (typeof escapeMerchantText === 'function')
-        ? escapeMerchantText
-        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-
-    const merchantReturns = getMerchantWarehouseReturns(store, merchantRef);
+    const merchantReturns = (typeof getMerchantWarehouseReturns === 'function')
+        ? getMerchantWarehouseReturns(store, merchantRef)
+        : [];
     const countBadge = document.getElementById('merchantReturnsCountBadge');
     if (countBadge) countBadge.innerText = `${merchantReturns.length} شحنة`;
 
@@ -2945,18 +3140,18 @@ function renderMerchantReturnsTab() {
             tbody.innerHTML = `<tr><td colspan="6" class="text-center py-5 text-slate-400">لا توجد مرتجعات جاهزة في المخزن لهذا التاجر</td></tr>`;
         } else {
             tbody.innerHTML = merchantReturns.map(s => {
-                const sid = String(s.id || s._id || s.waybill || '');
+                const sid = String(s.id ?? s._id ?? s.waybill ?? '');
                 const cod = parseFloat(s.amount ?? s.cod ?? s.cost) || 0;
                 const ship = parseFloat(s.mShip ?? s.shippingFee) || 50;
                 const checked = selectedReturnShipmentIds.has(sid) ? 'checked' : '';
                 return `
                     <tr class="hover:bg-slate-50">
-                        <td class="p-2 text-center"><input type="checkbox" value="${esc(sid)}" ${checked} onchange="handleReturnCheckboxChange(this, '${esc(sid)}')" class="w-4 h-4 accent-rose-600 cursor-pointer"></td>
-                        <td class="p-2 font-bold">${esc(s.waybill || s.trackingNumber || s.id || '-')}</td>
-                        <td class="p-2">${esc(s.customer || s.recipientName || '-')}</td>
-                        <td class="p-2 text-rose-600 font-bold">${esc(s.statusReason || s.status || 'مرتجع')}</td>
-                        <td class="p-2 font-bold">${esc(cod)} ج.م</td>
-                        <td class="p-2 font-bold text-blue-600">${esc(ship)} ج.م</td>
+                        <td class="p-2 text-center"><input type="checkbox" value="${_merchantTabEsc(sid)}" ${checked} onchange="handleReturnCheckboxChange(this, '${_merchantTabEsc(sid)}')" class="w-4 h-4 accent-rose-600 cursor-pointer"></td>
+                        <td class="p-2 font-bold">${_merchantTabEsc(s.waybill || s.trackingNumber || s.id || '-')}</td>
+                        <td class="p-2">${_merchantTabEsc(s.customer || s.recipientName || '-')}</td>
+                        <td class="p-2 text-rose-600 font-bold">${_merchantTabEsc(s.statusReason || s.status || 'مرتجع')}</td>
+                        <td class="p-2 font-bold">${_merchantTabEsc(cod)} ج.م</td>
+                        <td class="p-2 font-bold text-blue-600">${_merchantTabEsc(ship)} ج.م</td>
                     </tr>
                 `;
             }).join('');
@@ -2973,21 +3168,21 @@ function renderMerchantReturnsTab() {
 }
 window.renderMerchantReturnsTab = renderMerchantReturnsTab;
 
-// فتح كارت مرتجعات التاجر المجمع (يدمج تلقائياً داخل الكارت الأساسي للتاجر لو متاح)
 function openMerchantReturnsHubCard(merchantName) {
     activeReturnMerchant = merchantName;
     selectedReturnShipmentIds.clear();
 
     if (typeof openMerchantProfile === 'function' && document.getElementById('merchantProfileModal')) {
         openMerchantProfile(merchantName);
-        ensureMerchantProfileReturnsTab();
+        ensureMerchantProfileTabs();
         switchMerchantProfileTab('returns');
         return;
     }
 
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    const merchantReturns = getMerchantWarehouseReturns(store, merchantName);
-    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    const merchantReturns = (typeof getMerchantWarehouseReturns === 'function')
+        ? getMerchantWarehouseReturns(store, merchantName)
+        : [];
     const modalId = 'merchantReturnsHubModal';
     document.getElementById(modalId)?.remove();
 
@@ -3000,7 +3195,7 @@ function openMerchantReturnsHubCard(merchantName) {
             <div class="bg-white rounded-3xl shadow-2xl max-w-4xl w-full p-6 space-y-4 border max-h-[90vh] overflow-y-auto text-xs">
                 <div class="flex justify-between items-center border-b pb-3">
                     <div class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                        <i class="fa-solid fa-boxes-packing text-rose-600"></i> كارت مرتجعات التاجر: <span class="text-safira-600">${esc(merchantName)}</span>
+                        <i class="fa-solid fa-boxes-packing text-rose-600"></i> كارت مرتجعات التاجر: <span class="text-safira-600">${_merchantTabEsc(merchantName)}</span>
                     </div>
                     <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg"><i class="fa-solid fa-xmark"></i></button>
                 </div>
