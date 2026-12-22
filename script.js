@@ -4180,90 +4180,159 @@ function updateReturnFinancialSummary() {
 }
 window.updateReturnFinancialSummary = updateReturnFinancialSummary;
 
-// تنفيذ عملية التسليم والخصم وتحديث returnLogs
+// ==========================================
+// تنفيذ التسليم والخصم + سجل المرتجعات + التقارير
+// ==========================================
+
+function _matchMerchantRef(store, candidateRef, targetRef) {
+    const norm = (v) => String(v ?? '').trim().toLowerCase();
+    const target = norm(targetRef);
+    const cand = norm(candidateRef);
+    if (!target || !cand) return false;
+    if (cand === target) return true;
+
+    const merchantObj = (typeof resolveMerchantObject === 'function')
+        ? resolveMerchantObject(store, targetRef)
+        : null;
+    if (!merchantObj) return false;
+
+    const refs = [merchantObj.id, merchantObj._id, merchantObj.name, merchantObj.storeName, merchantObj.username]
+        .filter(Boolean)
+        .map(norm);
+    return refs.includes(cand);
+}
+
 function processMerchantReturnsHandover() {
     if (typeof hasPermission === 'function' && !hasPermission('settle')) {
         if (typeof showNotification === 'function') {
-            showNotification("ليس لديك صلاحية تسليم المرتجعات والتسوية المالية", "error");
+            showNotification('ليس لديك صلاحية تسليم المرتجعات والتسوية المالية', 'error');
         }
         return;
     }
 
-    if (selectedReturnShipmentIds.size === 0) {
-        if (typeof showNotification === 'function') showNotification("يرجى تحديد شحنة واحدة على الأقل", "error");
+    if (!selectedReturnShipmentIds || selectedReturnShipmentIds.size === 0) {
+        if (typeof showNotification === 'function') {
+            showNotification('يرجى تحديد شحنة واحدة على الأقل', 'error');
+        }
         return;
     }
-
-    if (!confirm(`هل أنت متأكد من تسليم الشحنات المحددة للتاجر (${activeReturnMerchant}) وخصم المستحقات تلقائياً من محفظته؟`)) return;
 
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     if (!Array.isArray(store.shipments)) store.shipments = [];
     window.appData = store;
 
+    const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId || '';
+    const merchantObj = (typeof resolveMerchantObject === 'function')
+        ? resolveMerchantObject(store, merchantRef)
+        : null;
+    const merchantDisplayName = merchantObj?.name || merchantObj?.storeName || merchantRef || 'تاجر';
+
+    if (!confirm(`هل أنت متأكد من تسليم الشحنات المحددة للتاجر (${merchantDisplayName}) وخصم المستحقات تلقائياً من محفظته؟`)) {
+        return;
+    }
+
     const actor = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'الإدارة';
     let totalDeductedAmount = 0;
     let processedCount = 0;
+    const handedIds = [];
 
     store.shipments.forEach(s => {
-        if (!s) return;
-        const sId = String(s.id || s._id || s.waybill);
-        if (selectedReturnShipmentIds.has(sId)) {
+        if (!s || s.isDeleted) return;
+        const sId = String(s.id ?? s._id ?? s.waybill ?? '');
+        if (sId && selectedReturnShipmentIds.has(sId)) {
             s.assignedToMerchant = true;
             s.merchantHandoverAt = new Date().toISOString();
             s.merchantHandoverBy = actor;
             s.status = 'تم التسليم للتاجر';
 
             if (typeof appendShipmentLifecycleEvent === 'function') {
-                appendShipmentLifecycleEvent(s, 'return_handed_to_merchant', actor, { merchant: activeReturnMerchant });
+                appendShipmentLifecycleEvent(s, 'return_handed_to_merchant', actor, { merchant: merchantDisplayName });
             }
 
-            const cod = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.amount ?? s.cod, 0) : (Number(s.amount || s.cod || 0) || 0);
-            const ship = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.mShip ?? s.shippingFee, 50) : (Number(s.mShip || s.shippingFee || 50) || 0);
+            const cod = typeof parseNumericAmount === 'function'
+                ? parseNumericAmount(s.amount ?? s.cod ?? s.cost, 0)
+                : (Number(s.amount ?? s.cod ?? s.cost ?? 0) || 0);
+            const ship = typeof parseNumericAmount === 'function'
+                ? parseNumericAmount(s.mShip ?? s.shippingFee, 50)
+                : (Number(s.mShip ?? s.shippingFee ?? 50) || 0);
+
             totalDeductedAmount += (cod + ship);
             processedCount++;
+            handedIds.push(sId);
         }
     });
 
+    if (processedCount === 0) {
+        if (typeof showNotification === 'function') {
+            showNotification('لم يتم العثور على الشحنات المحددة للتسليم', 'error');
+        }
+        return;
+    }
+
     if (!Array.isArray(store.returnLogs)) store.returnLogs = [];
-    store.returnLogs.push({
+    store.returnLogs.unshift({
         id: 'RET-' + Date.now(),
-        merchant: activeReturnMerchant,
+        merchant: merchantDisplayName,
+        merchantId: merchantObj?.id || merchantObj?._id || '',
+        shipmentIds: handedIds,
         count: processedCount,
         totalDeducted: totalDeductedAmount,
         by: actor,
         date: new Date().toLocaleString('ar-EG')
     });
 
-    if (Array.isArray(store.merchants)) {
-        const merchantObj = store.merchants.find(m => m && m.name === activeReturnMerchant);
-        if (merchantObj) {
-            const currentWallet = typeof parseNumericAmount === 'function' ? parseNumericAmount(merchantObj.wallet, 0) : (Number(merchantObj.wallet) || 0);
-            merchantObj.wallet = currentWallet - totalDeductedAmount;
-        }
+    const merchantsList = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store.merchants) ? store.merchants : []);
+    const targetMerchant = merchantObj || merchantsList.find(m => m && _matchMerchantRef(store, m.name || m.id || m._id, merchantRef));
+    if (targetMerchant) {
+        const currentWallet = typeof parseNumericAmount === 'function'
+            ? parseNumericAmount(targetMerchant.wallet, 0)
+            : (Number(targetMerchant.wallet) || 0);
+        targetMerchant.wallet = currentWallet - totalDeductedAmount;
     }
 
     try { localStorage.setItem('app_shipping_data', JSON.stringify(store)); } catch (e) {}
-    if (typeof saveData === 'function') saveData(store);
-
-    document.getElementById('merchantReturnsHubModal')?.remove();
-    if (typeof showNotification === 'function') {
-        showNotification(`تم تسليم ${processedCount} شحنة للتاجر وخصم ${totalDeductedAmount} ج.م من محفظته بنجاح 🚀`, "success");
+    if (typeof saveDataSafe === 'function') {
+        try { saveDataSafe(); } catch (e) {}
+    } else if (typeof saveData === 'function') {
+        try { saveData(store); } catch (e) {}
     }
 
+    selectedReturnShipmentIds.clear();
+    document.getElementById('merchantReturnsHubModal')?.remove();
+
+    if (typeof showNotification === 'function') {
+        showNotification(`تم تسليم ${processedCount} شحنة للتاجر وخصم ${totalDeductedAmount} ج.م من محفظته بنجاح 🚀`, 'success');
+    }
+
+    if (typeof renderMerchantReturnsTab === 'function') renderMerchantReturnsTab();
+    if (typeof filterSelectedMerchantData === 'function' && window.currentSelectedMerchantId) filterSelectedMerchantData();
     if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
+    if (typeof renderMerchantsSection === 'function') renderMerchantsSection();
 }
 window.processMerchantReturnsHandover = processMerchantReturnsHandover;
 
-// عرض سجل الـ returnLogs للتاجر
 function renderReturnLogsList(merchantName) {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    if (!Array.isArray(store.returnLogs) || store.returnLogs.length === 0) return 'لا توجد عمليات تسليم سابقة مسجلة.';
+    if (!Array.isArray(store.returnLogs) || store.returnLogs.length === 0) {
+        return 'لا توجد عمليات تسليم سابقة مسجلة.';
+    }
 
-    const logs = store.returnLogs.filter(l => l && l.merchant === merchantName);
+    const esc = (typeof escapeMerchantText === 'function')
+        ? escapeMerchantText
+        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+    const logs = store.returnLogs.filter(l => {
+        if (!l) return false;
+        const logRef = l.merchantId || l.merchant || '';
+        return _matchMerchantRef(store, logRef, merchantName) || String(l.merchant || '').trim() === String(merchantName || '').trim();
+    });
+
     if (logs.length === 0) return 'لا توجد عمليات تسليم سابقة لهذا التاجر.';
 
     return logs.map(l => `
-        <div>• تم تسليم <b>${l.count} شحنة</b> - خصم إجمالي <b>${l.totalDeducted} ج.م</b> بواسطة (${l.by}) بتاريخ [${l.date}]</div>
+        <div>• تم تسليم <b>${esc(l.count)} شحنة</b> - خصم إجمالي <b>${esc(l.totalDeducted)} ج.م</b> بواسطة (${esc(l.by || 'الإدارة')}) بتاريخ [${esc(l.date || '')}]</div>
     `).join('');
 }
 window.renderReturnLogsList = renderReturnLogsList;
@@ -4274,27 +4343,28 @@ window.renderReturnLogsList = renderReturnLogsList;
 function calculateReturnAnalytics() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const shipments = Array.isArray(store.shipments) ? store.shipments : [];
-    if (shipments.length === 0) return { merchantsReport: [], regionsReport: {} };
+    if (shipments.length === 0) return { merchantsReport: [], regionsReport: [] };
 
     const merchantsStats = {};
     const regionsStats = {};
 
     shipments.forEach(s => {
         if (!s || s.isDeleted) return;
-        const merchant = s.merchant?.name || s.merchant || s.customMerchant || 'غير محدد';
+        const rawMerchant = s.merchant?.name || s.merchant?.storeName || s.merchant || s.customMerchant || 'غير محدد';
+        const merchantObj = (typeof resolveMerchantObject === 'function')
+            ? resolveMerchantObject(store, s.merchantId || rawMerchant)
+            : null;
+        const merchant = merchantObj?.name || merchantObj?.storeName || String(rawMerchant);
+
         const region = s.city || s.governorate || 'القاهرة';
         const st = String(s.status || '');
-        const isReturn = (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st.includes('مرتجع'));
+        const isReturn = st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st.includes('مرتجع');
 
-        if (!merchantsStats[merchant]) {
-            merchantsStats[merchant] = { total: 0, returns: 0 };
-        }
+        if (!merchantsStats[merchant]) merchantsStats[merchant] = { total: 0, returns: 0 };
         merchantsStats[merchant].total++;
         if (isReturn) merchantsStats[merchant].returns++;
 
-        if (!regionsStats[region]) {
-            regionsStats[region] = { total: 0, returns: 0 };
-        }
+        if (!regionsStats[region]) regionsStats[region] = { total: 0, returns: 0 };
         regionsStats[region].total++;
         if (isReturn) regionsStats[region].returns++;
     });
@@ -4314,10 +4384,13 @@ function calculateReturnAnalytics() {
     return { merchantsReport, regionsReport };
 }
 
-// دالة لعرض تقارير المرتجعات في واجهة الإحصائيات أو التقارير
 function renderReturnAnalyticsUI(containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
+
+    const esc = (typeof escapeMerchantText === 'function')
+        ? escapeMerchantText
+        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
     const { merchantsReport, regionsReport } = calculateReturnAnalytics();
     const safeMerchants = Array.isArray(merchantsReport) ? merchantsReport : [];
@@ -4325,7 +4398,6 @@ function renderReturnAnalyticsUI(containerId) {
 
     container.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <!-- تقرير نسبة المرتجعات لكل تاجر -->
             <div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
                 <h3 class="font-black text-slate-800 text-sm flex items-center gap-2">
                     <i class="fa-solid fa-store text-safira-600"></i> نسبة المرتجعات لكل تاجر
@@ -4334,18 +4406,17 @@ function renderReturnAnalyticsUI(containerId) {
                     ${safeMerchants.map(m => `
                         <div class="py-2.5 flex justify-between items-center text-xs">
                             <div>
-                                <span class="font-bold text-slate-800 block">${m.name}</span>
-                                <span class="text-[10px] text-slate-400">إجمالي الشحنات: ${m.total} | المرتجعات: ${m.returns}</span>
+                                <span class="font-bold text-slate-800 block">${esc(m.name)}</span>
+                                <span class="text-[10px] text-slate-400">إجمالي الشحنات: ${esc(m.total)} | المرتجعات: ${esc(m.returns)}</span>
                             </div>
                             <span class="px-2.5 py-1 rounded-lg font-bold ${Number(m.returnRate) > 20 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
-                                ${m.returnRate}%
+                                ${esc(m.returnRate)}%
                             </span>
                         </div>
                     `).join('')}
                 </div>
             </div>
 
-            <!-- تقرير نسبة المرتجعات لكل منطقة / محافظة -->
             <div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
                 <h3 class="font-black text-slate-800 text-sm flex items-center gap-2">
                     <i class="fa-solid fa-map-location-dot text-safira-600"></i> نسبة المرتجعات لكل منطقة ومحافظة
@@ -4354,11 +4425,11 @@ function renderReturnAnalyticsUI(containerId) {
                     ${safeRegions.map(r => `
                         <div class="py-2.5 flex justify-between items-center text-xs">
                             <div>
-                                <span class="font-bold text-slate-800 block">${r.name}</span>
-                                <span class="text-[10px] text-slate-400">إجمالي الشحنات: ${r.total} | المرتجعات: ${r.returns}</span>
+                                <span class="font-bold text-slate-800 block">${esc(r.name)}</span>
+                                <span class="text-[10px] text-slate-400">إجمالي الشحنات: ${esc(r.total)} | المرتجعات: ${esc(r.returns)}</span>
                             </div>
                             <span class="px-2.5 py-1 rounded-lg font-bold ${Number(r.returnRate) > 20 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
-                                ${r.returnRate}%
+                                ${esc(r.returnRate)}%
                             </span>
                         </div>
                     `).join('')}
