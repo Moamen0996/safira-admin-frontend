@@ -2744,35 +2744,252 @@ setTimeout(() => {
 let activeReturnMerchant = null;
 let selectedReturnShipmentIds = new Set();
 
-// فتح كارت مرتجعات التاجر المجمع في المخزن
-function openMerchantReturnsHubCard(merchantName) {
+function normalizeReturnMerchantKey(val) {
+    return String(val ?? '').trim().toLowerCase();
+}
+
+function getMerchantWarehouseReturns(store, merchantRef) {
+    const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    const targetKey = normalizeReturnMerchantKey(merchantRef);
+    const merchantObj = (typeof resolveMerchantObject === 'function')
+        ? resolveMerchantObject(store, merchantRef)
+        : null;
+
+    const idSet = new Set(
+        [merchantRef, merchantObj?.id, merchantObj?._id]
+            .filter(Boolean)
+            .map(normalizeReturnMerchantKey)
+    );
+    const nameSet = new Set(
+        [merchantRef, merchantObj?.name, merchantObj?.storeName, merchantObj?.username]
+            .filter(Boolean)
+            .map(normalizeReturnMerchantKey)
+    );
+
+    return shipments.filter(s => {
+        if (!s || s.isDeleted || s.assignedToMerchant) return false;
+
+        const sId = normalizeReturnMerchantKey(
+            s.merchantId || (typeof s.merchant === 'object' && s.merchant ? (s.merchant._id || s.merchant.id) : '')
+        );
+        const sName = normalizeReturnMerchantKey(
+            typeof s.merchant === 'object' && s.merchant
+                ? (s.merchant.name || s.merchant.username || s.merchant.storeName)
+                : (s.merchant || s.merchantName || s.customMerchant || '')
+        );
+
+        const matchesMerchant =
+            (sId && idSet.has(sId)) ||
+            (sName && nameSet.has(sName)) ||
+            (targetKey && sName === targetKey);
+
+        if (!matchesMerchant) return false;
+
+        const st = String(s.status || '').trim();
+        const isReturnStatus = st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي';
+        const isInWarehouse = Boolean(s.warehouseApproved) || st === 'في المخزن' || s.warehouseStatus === 'approved';
+        return isReturnStatus && isInWarehouse;
+    });
+}
+
+function switchMerchantProfileTab(tabName = 'orders') {
+    const ordersPanel = document.getElementById('merchantTabOrdersPanel');
+    const returnsPanel = document.getElementById('merchantTabReturnsPanel');
+    const ordersBtn = document.getElementById('merchantTabOrdersBtn');
+    const returnsBtn = document.getElementById('merchantTabReturnsBtn');
+
+    const isReturns = tabName === 'returns';
+    if (ordersPanel) ordersPanel.classList.toggle('hidden', isReturns);
+    if (returnsPanel) returnsPanel.classList.toggle('hidden', !isReturns);
+
+    if (ordersBtn) {
+        ordersBtn.classList.toggle('bg-safira-600', !isReturns);
+        ordersBtn.classList.toggle('text-white', !isReturns);
+        ordersBtn.classList.toggle('bg-slate-100', isReturns);
+        ordersBtn.classList.toggle('text-slate-700', isReturns);
+    }
+    if (returnsBtn) {
+        returnsBtn.classList.toggle('bg-rose-600', isReturns);
+        returnsBtn.classList.toggle('text-white', isReturns);
+        returnsBtn.classList.toggle('bg-slate-100', !isReturns);
+        returnsBtn.classList.toggle('text-slate-700', !isReturns);
+    }
+
+    if (isReturns) renderMerchantReturnsTab();
+}
+window.switchMerchantProfileTab = switchMerchantProfileTab;
+
+function ensureMerchantProfileReturnsTab() {
+    const modal = document.getElementById('merchantProfileModal');
+    if (!modal || document.getElementById('merchantTabReturnsPanel')) return;
+
+    const ordersBody = document.getElementById('merchantProfileOrdersTbody');
+    const ordersContainer = ordersBody
+        ? (ordersBody.closest('.space-y-4, .overflow-x-auto, .border')?.parentElement || ordersBody.parentElement)
+        : null;
+    if (!ordersContainer) return;
+
+    const tabsBar = document.createElement('div');
+    tabsBar.className = 'flex items-center gap-2 mb-3';
+    tabsBar.innerHTML = `
+        <button type="button" id="merchantTabOrdersBtn" onclick="switchMerchantProfileTab('orders')" class="px-4 py-2 rounded-xl text-xs font-bold bg-safira-600 text-white">
+            الأوردرات والمستحقات
+        </button>
+        <button type="button" id="merchantTabReturnsBtn" onclick="switchMerchantProfileTab('returns')" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">
+            المرتجعات والإسناد
+        </button>
+    `;
+
+    const ordersWrapper = document.createElement('div');
+    ordersWrapper.id = 'merchantTabOrdersPanel';
+    while (ordersContainer.firstChild) {
+        ordersWrapper.appendChild(ordersContainer.firstChild);
+    }
+
+    const returnsWrapper = document.createElement('div');
+    returnsWrapper.id = 'merchantTabReturnsPanel';
+    returnsWrapper.className = 'hidden space-y-3 text-xs';
+    returnsWrapper.innerHTML = `
+        <div class="bg-slate-50 p-3 rounded-xl border flex flex-wrap justify-between items-center gap-2">
+            <div>
+                <span class="text-slate-500 block">مرتجعات جاهزة للإسناد في المخزن</span>
+                <span id="merchantReturnsCountBadge" class="font-bold text-slate-800 text-sm">0 شحنة</span>
+            </div>
+            <div class="flex gap-2">
+                <button type="button" onclick="toggleAllReturnCheckboxes(true)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">تحديد الكل</button>
+                <button type="button" onclick="toggleAllReturnCheckboxes(false)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">إلغاء التحديد</button>
+            </div>
+        </div>
+        <div class="border rounded-2xl overflow-hidden">
+            <table class="w-full text-right">
+                <thead class="bg-slate-100 text-slate-600">
+                    <tr>
+                        <th class="p-2 text-center">اختيار</th>
+                        <th class="p-2">البوليصة</th>
+                        <th class="p-2">العميل</th>
+                        <th class="p-2">السبب</th>
+                        <th class="p-2">COD</th>
+                        <th class="p-2">شحن</th>
+                    </tr>
+                </thead>
+                <tbody id="merchantReturnsTableBody" class="divide-y"></tbody>
+            </table>
+        </div>
+        <div class="bg-rose-50/70 p-3 rounded-2xl border border-rose-200 flex flex-col sm:flex-row justify-between items-center gap-3">
+            <div id="returnFinancialSummary" class="text-rose-900 font-bold">لم يتم تحديد أي شحنات بعد.</div>
+            <button type="button" onclick="if(typeof processMerchantReturnsHandover==='function')processMerchantReturnsHandover()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-4 py-2 rounded-xl flex items-center gap-2">
+                <i class="fa-solid fa-wallet"></i> تسليم للتاجر وخصم COD + شحن تلقائياً
+            </button>
+        </div>
+        <div id="merchantReturnLogsBox" class="bg-slate-50 p-3 rounded-xl border text-[11px] text-slate-600 max-h-32 overflow-y-auto space-y-1"></div>
+    `;
+
+    ordersContainer.appendChild(tabsBar);
+    ordersContainer.appendChild(ordersWrapper);
+    ordersContainer.appendChild(returnsWrapper);
+}
+
+function updateReturnFinancialSummary() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
+    const returnsList = getMerchantWarehouseReturns(store, merchantRef);
+    const selected = returnsList.filter(s => selectedReturnShipmentIds.has(String(s.id || s._id || s.waybill || '')));
+
+    const totalCod = selected.reduce((sum, s) => sum + (parseFloat(s.amount ?? s.cod ?? s.cost) || 0), 0);
+    const totalShip = selected.reduce((sum, s) => sum + (parseFloat(s.mShip ?? s.shippingFee) || 50), 0);
+
+    const summaryEl = document.getElementById('returnFinancialSummary');
+    if (summaryEl) {
+        summaryEl.innerText = `أنت حددت ${selected.length} شحنات - هيتخصم ${totalCod} COD + ${totalShip} شحن = ${totalCod + totalShip} من محفظة التاجر`;
+    }
+}
+window.updateReturnFinancialSummary = updateReturnFinancialSummary;
+
+function handleReturnCheckboxChange(checkboxEl, sid) {
+    const key = String(sid || '');
+    if (!key) return;
+    if (checkboxEl?.checked) selectedReturnShipmentIds.add(key);
+    else selectedReturnShipmentIds.delete(key);
+    updateReturnFinancialSummary();
+}
+window.handleReturnCheckboxChange = handleReturnCheckboxChange;
+
+function toggleAllReturnCheckboxes(checked) {
+    selectedReturnShipmentIds.clear();
+    const tbody = document.getElementById('merchantReturnsTableBody');
+    if (!tbody) return;
+    tbody.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.checked = Boolean(checked);
+        if (checked && cb.value) selectedReturnShipmentIds.add(String(cb.value));
+    });
+    updateReturnFinancialSummary();
+}
+window.toggleAllReturnCheckboxes = toggleAllReturnCheckboxes;
+
+function renderMerchantReturnsTab() {
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
+    if (!merchantRef) return;
+
+    const esc = (typeof escapeMerchantText === 'function')
+        ? escapeMerchantText
+        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+    const merchantReturns = getMerchantWarehouseReturns(store, merchantRef);
+    const countBadge = document.getElementById('merchantReturnsCountBadge');
+    if (countBadge) countBadge.innerText = `${merchantReturns.length} شحنة`;
+
+    const tbody = document.getElementById('merchantReturnsTableBody');
+    if (tbody) {
+        if (!merchantReturns.length) {
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-5 text-slate-400">لا توجد مرتجعات جاهزة في المخزن لهذا التاجر</td></tr>`;
+        } else {
+            tbody.innerHTML = merchantReturns.map(s => {
+                const sid = String(s.id || s._id || s.waybill || '');
+                const cod = parseFloat(s.amount ?? s.cod ?? s.cost) || 0;
+                const ship = parseFloat(s.mShip ?? s.shippingFee) || 50;
+                const checked = selectedReturnShipmentIds.has(sid) ? 'checked' : '';
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="p-2 text-center"><input type="checkbox" value="${esc(sid)}" ${checked} onchange="handleReturnCheckboxChange(this, '${esc(sid)}')" class="w-4 h-4 accent-rose-600 cursor-pointer"></td>
+                        <td class="p-2 font-bold">${esc(s.waybill || s.trackingNumber || s.id || '-')}</td>
+                        <td class="p-2">${esc(s.customer || s.recipientName || '-')}</td>
+                        <td class="p-2 text-rose-600 font-bold">${esc(s.statusReason || s.status || 'مرتجع')}</td>
+                        <td class="p-2 font-bold">${esc(cod)} ج.م</td>
+                        <td class="p-2 font-bold text-blue-600">${esc(ship)} ج.م</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    }
+
+    const logsBox = document.getElementById('merchantReturnLogsBox');
+    if (logsBox) {
+        logsBox.innerHTML = (typeof renderReturnLogsList === 'function')
+            ? renderReturnLogsList(merchantRef)
+            : 'لا توجد سجلات إسناد سابقة';
+    }
+    updateReturnFinancialSummary();
+}
+window.renderMerchantReturnsTab = renderMerchantReturnsTab;
+
+// فتح كارت مرتجعات التاجر المجمع (يدمج تلقائياً داخل الكارت الأساسي للتاجر لو متاح)
+function openMerchantReturnsHubCard(merchantName) {
     activeReturnMerchant = merchantName;
     selectedReturnShipmentIds.clear();
 
-    const esc = (v) => String(v ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    if (typeof openMerchantProfile === 'function' && document.getElementById('merchantProfileModal')) {
+        openMerchantProfile(merchantName);
+        ensureMerchantProfileReturnsTab();
+        switchMerchantProfileTab('returns');
+        return;
+    }
 
-    // جلب الشحنات المرتجعة التي وصلت المخزن ولم تُسْلَم للتاجر بعد
-    const merchantReturns = (store.shipments || []).filter(s => {
-        if (!s || s.isDeleted) return false;
-        const mName = s.merchant?.name || s.merchant?.username || s.merchant || s.customMerchant || '';
-        const st = String(s.status || '').trim();
-        return (
-            mName === merchantName &&
-            (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي') &&
-            s.warehouseApproved &&
-            !s.assignedToMerchant
-        );
-    });
-
+    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const merchantReturns = getMerchantWarehouseReturns(store, merchantName);
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     const modalId = 'merchantReturnsHubModal';
-    const existingModal = document.getElementById(modalId);
-    if (existingModal) existingModal.remove();
+    document.getElementById(modalId)?.remove();
 
     const logsHtml = (typeof renderReturnLogsList === 'function')
         ? renderReturnLogsList(merchantName)
@@ -2781,85 +2998,49 @@ function openMerchantReturnsHubCard(merchantName) {
     const modalHTML = `
         <div id="${modalId}" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
             <div class="bg-white rounded-3xl shadow-2xl max-w-4xl w-full p-6 space-y-4 border max-h-[90vh] overflow-y-auto text-xs">
-
                 <div class="flex justify-between items-center border-b pb-3">
                     <div class="font-bold text-slate-800 text-sm flex items-center gap-2">
                         <i class="fa-solid fa-boxes-packing text-rose-600"></i> كارت مرتجعات التاجر: <span class="text-safira-600">${esc(merchantName)}</span>
                     </div>
-                    <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+                    <button type="button" onclick="document.getElementById('${modalId}').remove()" class="text-slate-400 hover:text-slate-600 text-lg"><i class="fa-solid fa-xmark"></i></button>
                 </div>
-
                 <div class="bg-slate-50 p-3 rounded-xl border flex justify-between items-center">
                     <div>
                         <span class="text-slate-500 block">إجمالي المرتجعات بالمخزن للتاجر</span>
                         <span class="font-bold text-slate-800 text-sm">${merchantReturns.length} شحنة</span>
                     </div>
                     <div class="space-x-2 space-x-reverse">
-                        <button type="button" onclick="if(typeof toggleAllReturnCheckboxes==='function')toggleAllReturnCheckboxes(true)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">تحديد الكل</button>
-                        <button type="button" onclick="if(typeof toggleAllReturnCheckboxes==='function')toggleAllReturnCheckboxes(false)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-xl font-bold">إلغاء التحديد</button>
+                        <button type="button" onclick="toggleAllReturnCheckboxes(true)" class="bg-slate-200 px-3 py-1.5 rounded-xl font-bold">تحديد الكل</button>
+                        <button type="button" onclick="toggleAllReturnCheckboxes(false)" class="bg-slate-200 px-3 py-1.5 rounded-xl font-bold">إلغاء التحديد</button>
                     </div>
                 </div>
-
-                <!-- جدول الشحنات المراد تسليمها للتاجر -->
                 <div class="border rounded-2xl overflow-hidden">
                     <table class="w-full text-right">
                         <thead class="bg-slate-100 text-slate-600">
-                            <tr>
-                                <th class="p-2.5 text-center">اختيار</th>
-                                <th class="p-2.5">رقم البوليصة</th>
-                                <th class="p-2.5">العميل والمنطقة</th>
-                                <th class="p-2.5">سبب المرتجع</th>
-                                <th class="p-2.5">مبلغ الـ COD</th>
-                                <th class="p-2.5">مصاريف الشحن</th>
-                            </tr>
+                            <tr><th class="p-2.5 text-center">اختيار</th><th class="p-2.5">رقم البوليصة</th><th class="p-2.5">العميل والمنطقة</th><th class="p-2.5">سبب المرتجع</th><th class="p-2.5">مبلغ الـ COD</th><th class="p-2.5">مصاريف الشحن</th></tr>
                         </thead>
-                        <tbody class="divide-y" id="merchantReturnsTableBody">
-                            ${merchantReturns.length ? merchantReturns.map(s => {
-                                const sid = String(s.id || s._id || s.waybill || '');
-                                return `
-                                <tr class="hover:bg-slate-50">
-                                    <td class="p-2.5 text-center">
-                                        <input type="checkbox" value="${esc(sid)}" onchange="if(typeof handleReturnCheckboxChange==='function')handleReturnCheckboxChange(this, '${esc(sid)}')" class="w-4 h-4 accent-safira-600 cursor-pointer">
-                                    </td>
-                                    <td class="p-2.5 font-bold">${esc(s.waybill || s.id || '-')}</td>
-                                    <td class="p-2.5">${esc(s.customer || s.recipientName || '-')} (${esc(s.city || '-')})</td>
-                                    <td class="p-2.5 text-rose-600 font-bold">${esc(s.statusReason || s.status || 'مرتجع')}</td>
-                                    <td class="p-2.5 font-bold">${esc(s.amount || s.cod || 0)} ج.م</td>
-                                    <td class="p-2.5 font-bold text-blue-600">${esc(s.mShip || s.shippingFee || 50)} ج.م</td>
-                                </tr>
-                            `;
-                            }).join('') : `<tr><td colspan="6" class="text-center py-6 text-slate-400">لا توجد مرتجعات جاهزة في المخزن لهذا التاجر</td></tr>`}
-                        </tbody>
+                        <tbody id="merchantReturnsTableBody" class="divide-y"></tbody>
                     </table>
                 </div>
-
-                <!-- شريط الملخص المالي والخصم التلقائي -->
                 <div class="bg-rose-50/60 p-4 rounded-2xl border border-rose-200 flex flex-col md:flex-row justify-between items-center gap-4">
-                    <div id="returnFinancialSummary" class="text-xs text-rose-900 font-bold">
-                        لم يتم تحديد أي شحنات بعد.
-                    </div>
+                    <div id="returnFinancialSummary" class="text-xs text-rose-900 font-bold">لم يتم تحديد أي شحنات بعد.</div>
                     <button type="button" onclick="if(typeof processMerchantReturnsHandover==='function')processMerchantReturnsHandover()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md flex items-center gap-2">
                         <i class="fa-solid fa-wallet"></i> تسليم للتاجر وخصم COD + شحن تلقائياً
                     </button>
                 </div>
-
-                <!-- سجل عمليات التسليم السابقة (returnLogs) -->
                 <div class="space-y-2 pt-2 border-t">
                     <h4 class="font-bold text-slate-700 text-xs">سجل عمليات تسليم المرتجعات السابقة (returnLogs):</h4>
-                    <div class="bg-slate-50 p-3 rounded-xl border text-[11px] text-slate-600 max-h-32 overflow-y-auto space-y-1">
+                    <div id="merchantReturnLogsBox" class="bg-slate-50 p-3 rounded-xl border text-[11px] text-slate-600 max-h-32 overflow-y-auto space-y-1">
                         ${logsHtml}
                     </div>
                 </div>
-
             </div>
         </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHTML);
+    renderMerchantReturnsTab();
 }
 window.openMerchantReturnsHubCard = openMerchantReturnsHubCard;
-
 // منع إعادة تحميل الصفحة وتوجيه نماذج الخزينة والإيرادات والمصروفات إلى /api/finance عبر حارس آمن موحد
 document.addEventListener('submit', function (e) {
     const form = e.target;
