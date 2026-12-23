@@ -7947,7 +7947,7 @@ window.approveWarehouseReturn = async function (codeOrId) {
             showNotification(`تم اعتماد المرتجع ${targetKey} وحفظه سحابياً بنجاح`, 'success');
         } else {
             showNotification(
-                `تم اعتماد المرتجع ${targetKey} محلياً؛ تأكد من ربط دالة الرفع السحابي للشحنات حتى لا يُستبدل عند التحديث السحابي`,
+                تم اعتماد المرتجع ${targetKey} 
                 'warning'
             );
         }
