@@ -11199,3 +11199,55 @@ window.loadSavedStatusRules = loadSavedStatusRules;
     }
 })();
 
+(function excludeApprovedReturnsFromLogisticsBoard() {
+    const fnNames = [
+        'renderLogisticsDistribution',
+        'renderLogisticsBoard',
+        'renderWarehouseDistributionTable',
+        'getLogisticsDistributionShipments'
+    ];
+
+    const isReturnInApprovalFlow = (s) => {
+        if (!s) return false;
+        const st = String(s.status || '').trim();
+        const whSt = String(s.warehouseReturnStatus || '').trim();
+        const text = [s.statusReason, s.returnReason, s.notes, s.note].join(' ');
+        const isRet = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+        return Boolean(
+            s.warehouseApproved ||
+            s.warehouseReturnStatus === 'approved' ||
+            whSt === 'pending' ||
+            (isRet && st === 'في المخزن')
+        );
+    };
+
+    fnNames.forEach((name) => {
+        const fn = window[name];
+        if (typeof fn !== 'function' || fn.__exclRetPatched) return;
+
+        window[name] = function (...args) {
+            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
+            const shipments = Array.isArray(store?.shipments) ? store.shipments : null;
+            const backup = shipments ? shipments.slice() : null;
+
+            try {
+                if (shipments) {
+                    store.shipments = shipments.filter((s) => !isReturnInApprovalFlow(s));
+                }
+                return fn.apply(this, args);
+            } finally {
+                if (store && backup) {
+                    // إرجاع المصفوفة الأصلية للـ store مع الحفاظ على أي تعديلات تمت أثناء الرندر
+                    const current = Array.isArray(store.shipments) ? store.shipments : [];
+                    const keyOf = (x) => String(x?.code ?? x?.id ?? x?._id ?? x?.waybill ?? '').trim();
+                    const curMap = new Map(current.map((x) => [keyOf(x), x]).filter(([k]) => k));
+                    store.shipments = backup.map((orig) => {
+                        const k = keyOf(orig);
+                        return k && curMap.has(k) ? curMap.get(k) : orig;
+                    });
+                }
+            }
+        };
+        window[name].__exclRetPatched = true;
+    });
+})();
