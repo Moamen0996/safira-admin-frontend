@@ -7869,16 +7869,18 @@ function resolveSafiraApiBase() {
 
     try {
         const entries = performance.getEntriesByType('resource') || [];
+        const apiMarkers = ['/api/shipments', '/api/merchants', '/api/couriers', '/api/finance', '/api/sync'];
         for (let i = entries.length - 1; i >= 0; i--) {
             const name = String(entries[i]?.name || '');
-            const idx = name.indexOf('/api/sync');
-            if (idx !== -1) return name.slice(0, idx + 4);
+            for (const marker of apiMarkers) {
+                const idx = name.indexOf(marker);
+                if (idx !== -1) return name.slice(0, idx + 4);
+            }
         }
     } catch (_) {}
 
-    return '/api';
+    return 'https://safira-logistic.vercel.app/api';
 }
-
 
 async function pushReturnApprovalToCloud(item, patch) {
     if (!item) return false;
