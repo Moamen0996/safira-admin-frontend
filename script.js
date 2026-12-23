@@ -7230,11 +7230,27 @@ function renderReturnMemorySection(containerId, options = {}) {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const entries = buildReturnMemoryEntries(store);
 
-    const merchantFilter = String(options.merchantFilter || '').trim().toLowerCase();
-    const scopedEntries = merchantFilter
+    const baseMerchantFilter = String(options.merchantFilter || '').trim();
+    const stateKey = `__retMemState_${containerId}`;
+    window[stateKey] = window[stateKey] || {
+        query: '',
+        date: '',
+        useLatestByDefault: true,
+        showAllMerchants: !baseMerchantFilter,
+        lastBaseMerchant: baseMerchantFilter
+    };
+    const state = window[stateKey];
+
+    if (state.lastBaseMerchant !== baseMerchantFilter) {
+        state.lastBaseMerchant = baseMerchantFilter;
+        state.showAllMerchants = !baseMerchantFilter;
+    }
+
+    const effectiveMerchantFilter = state.showAllMerchants ? '' : baseMerchantFilter.toLowerCase();
+    const scopedEntries = effectiveMerchantFilter
         ? entries.filter(e =>
-            String(e.merchant || '').toLowerCase().includes(merchantFilter) ||
-            String(e.merchantId || '').toLowerCase() === merchantFilter
+            String(e.merchant || '').toLowerCase().includes(effectiveMerchantFilter) ||
+            String(e.merchantId || '').toLowerCase() === effectiveMerchantFilter
         )
         : entries;
 
@@ -7244,14 +7260,6 @@ function renderReturnMemorySection(containerId, options = {}) {
         .sort((a, b) => b.localeCompare(a));
 
     const latestDateKey = datedKeys[0] || '';
-    const stateKey = `__retMemState_${containerId}`;
-    window[stateKey] = window[stateKey] || {
-        query: '',
-        date: '',
-        useLatestByDefault: true
-    };
-    const state = window[stateKey];
-
     const activeDate = state.date || (state.useLatestByDefault ? latestDateKey : '');
     const query = String(state.query || '').trim().toLowerCase();
 
@@ -7273,6 +7281,13 @@ function renderReturnMemorySection(containerId, options = {}) {
 
     const dayKeys = Array.from(groupedByDay.keys()).sort((a, b) => b.localeCompare(a));
 
+    const scopeLabel = effectiveMerchantFilter
+        ? `تاجر: ${baseMerchantFilter}`
+        : 'جميع التجار';
+    const dateLabel = activeDate
+        ? `آخر/محدد يوم (${activeDate})`
+        : 'جميع الأيام';
+
     container.innerHTML = `
         <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 text-xs" dir="rtl">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -7282,13 +7297,18 @@ function renderReturnMemorySection(containerId, options = {}) {
                         ذاكرة عمليات المرتجعات
                     </h3>
                     <p class="text-[11px] text-slate-500 mt-0.5">
-                        ${activeDate ? `المعروض حالياً: آخر/محدد يوم (${_retMemEsc(activeDate)})` : 'المعروض حالياً: جميع الأيام'}
+                        المعروض حالياً: ${_retMemEsc(scopeLabel)} • ${_retMemEsc(dateLabel)}
                     </p>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold">
                         ${filtered.length} عملية
                     </span>
+                    ${baseMerchantFilter ? `
+                        <button type="button" id="${containerId}_toggleMerchantsBtn" class="px-3 py-1.5 rounded-xl font-bold text-[11px] ${state.showAllMerchants ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-800'}">
+                            ${state.showAllMerchants ? 'التاجر الحالي فقط' : 'كل التجار'}
+                        </button>
+                    ` : ''}
                     <button type="button" id="${containerId}_showAllBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold text-[11px]">
                         كل الأيام
                     </button>
@@ -7395,6 +7415,7 @@ function renderReturnMemorySection(containerId, options = {}) {
     const searchInput = document.getElementById(`${containerId}_search`);
     const dateInput = document.getElementById(`${containerId}_date`);
     const showAllBtn = document.getElementById(`${containerId}_showAllBtn`);
+    const toggleMerchantsBtn = document.getElementById(`${containerId}_toggleMerchantsBtn`);
 
     if (searchInput) {
         searchInput.addEventListener('input', (e) => {
@@ -7413,6 +7434,12 @@ function renderReturnMemorySection(containerId, options = {}) {
         showAllBtn.addEventListener('click', () => {
             state.date = '';
             state.useLatestByDefault = false;
+            renderReturnMemorySection(containerId, options);
+        });
+    }
+    if (toggleMerchantsBtn) {
+        toggleMerchantsBtn.addEventListener('click', () => {
+            state.showAllMerchants = !state.showAllMerchants;
             renderReturnMemorySection(containerId, options);
         });
     }
@@ -7440,7 +7467,6 @@ function openReturnHandoverMemoryModal(merchantFilter = '') {
     renderReturnMemorySection('returnMemoryModalHost', { merchantFilter });
 }
 window.openReturnHandoverMemoryModal = openReturnHandoverMemoryModal;
-
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن
 // ==========================================
