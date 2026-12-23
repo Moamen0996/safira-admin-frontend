@@ -7817,7 +7817,7 @@ function openReturnHandoverMemoryModal(merchantFilter = '') {
 window.openReturnHandoverMemoryModal = openReturnHandoverMemoryModal;
 
 // ==========================================
-// دالة موحدة لاعتماد استلام المرتجع في المخزن
+// دالة موحدة لاعتماد استلام المرتجع في المخزن + حفظ سحابي
 // ==========================================
 window.approveWarehouseReturn = async function (codeOrId) {
     const targetKey = String(codeOrId ?? '').trim();
@@ -7894,7 +7894,8 @@ window.approveWarehouseReturn = async function (codeOrId) {
         warehouseApprovedAt: nowIso,
         warehouseReceivedAt: nowIso,
         warehouseApprovedBy: actor,
-        status: 'في المخزن'
+        status: 'في المخزن',
+        updatedAt: nowIso
     };
 
     Object.assign(item, patch);
@@ -7915,6 +7916,25 @@ window.approveWarehouseReturn = async function (codeOrId) {
         saveData(store);
     }
 
+    // دفع التحديث للسحابة إن وُجدت دالة مزامنة صاعدة
+    const cloudPushers = [
+        window.syncShipmentToCloud,
+        window.pushWarehouseReturnApproval,
+        window.syncToCloud,
+        window.pushCloudSync,
+        window.saveDataToCloud,
+        window.saveCloudData
+    ].filter(fn => typeof fn === 'function');
+
+    let pushed = false;
+    for (const fn of cloudPushers) {
+        try {
+            await fn(item);
+            pushed = true;
+            break;
+        } catch (_) {}
+    }
+
     if (typeof refreshWarehouseReturnsUiAfterChange === 'function') {
         refreshWarehouseReturnsUiAfterChange();
     } else {
@@ -7923,7 +7943,14 @@ window.approveWarehouseReturn = async function (codeOrId) {
     }
 
     if (typeof showNotification === 'function') {
-        showNotification(`تم اعتماد المرتجع ${targetKey} بنجاح`, 'success');
+        if (pushed) {
+            showNotification(`تم اعتماد المرتجع ${targetKey} وحفظه سحابياً بنجاح`, 'success');
+        } else {
+            showNotification(
+                `تم اعتماد المرتجع ${targetKey} محلياً؛ تأكد من ربط دالة الرفع السحابي للشحنات حتى لا يُستبدل عند التحديث السحابي`,
+                'warning'
+            );
+        }
     }
 };
 // ==========================================
