@@ -11061,6 +11061,7 @@ window.loadSavedStatusRules = loadSavedStatusRules;
     } else {
         scheduleGlobalUIUpdate(120);
     }
+})();
 
 // ==========================================
 // تطبيق الخيار الأول: مصدر مخزن منضبط + إشارة بانتظار الاعتماد
