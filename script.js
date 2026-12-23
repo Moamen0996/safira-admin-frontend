@@ -11199,45 +11199,55 @@ window.loadSavedStatusRules = loadSavedStatusRules;
     }
 })();
 
-(function excludeApprovedReturnsFromLogisticsBoard() {
-    const fnNames = [
-        'renderLogisticsDistribution',
-        'renderLogisticsBoard',
-        'renderWarehouseDistributionTable',
-        'getLogisticsDistributionShipments'
-    ];
-
-    const isReturnInApprovalFlow = (s) => {
-        if (!s) return false;
+// ==========================================
+// فصل دورة المرتجعات عن التوزيع + ضمان ظهور المعتمد في كارت التاجر
+// ==========================================
+(function fixReturnsAndLogisticsSeparation() {
+    const isReturnInApprovalOrHandoverFlow = (s) => {
+        if (!s || s.isDeleted) return false;
         const st = String(s.status || '').trim();
         const whSt = String(s.warehouseReturnStatus || '').trim();
         const text = [s.statusReason, s.returnReason, s.notes, s.note].join(' ');
-        const isRet = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+        const isRet =
+            (typeof isReturnStatus === 'function' && isReturnStatus(s)) ||
+            /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+
         return Boolean(
-            s.warehouseApproved ||
-            s.warehouseReturnStatus === 'approved' ||
+            s.warehouseApproved === true ||
+            whSt === 'approved' ||
             whSt === 'pending' ||
+            whSt === 'pending_admin_approval' ||
             (isRet && st === 'في المخزن')
         );
     };
 
-    fnNames.forEach((name) => {
-        const fn = window[name];
-        if (typeof fn !== 'function' || fn.__exclRetPatched) return;
+    // 1) استبعاد المرتجعات المعتمدة/قيد الاعتماد من قائمة أهلية التوزيع
+    if (typeof window.getEligibleDistributionShipments === 'function' && !window.getEligibleDistributionShipments.__retExcl) {
+        const origEligible = window.getEligibleDistributionShipments;
+        window.getEligibleDistributionShipments = function (...args) {
+            const list = origEligible.apply(this, args);
+            return Array.isArray(list)
+                ? list.filter((s) => !isReturnInApprovalOrHandoverFlow(s))
+                : list;
+        };
+        window.getEligibleDistributionShipments.__retExcl = true;
+    }
 
-        window[name] = function (...args) {
+    // 2) تغليف جدول التوزيع اللوجستي لمنع تسريب المرتجعات إليه
+    if (typeof window.renderLogisticDistributionTable === 'function' && !window.renderLogisticDistributionTable.__retExcl) {
+        const origRenderDist = window.renderLogisticDistributionTable;
+        window.renderLogisticDistributionTable = function (...args) {
             const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
             const shipments = Array.isArray(store?.shipments) ? store.shipments : null;
             const backup = shipments ? shipments.slice() : null;
 
             try {
                 if (shipments) {
-                    store.shipments = shipments.filter((s) => !isReturnInApprovalFlow(s));
+                    store.shipments = shipments.filter((s) => !isReturnInApprovalOrHandoverFlow(s));
                 }
-                return fn.apply(this, args);
+                return origRenderDist.apply(this, args);
             } finally {
                 if (store && backup) {
-                    // إرجاع المصفوفة الأصلية للـ store مع الحفاظ على أي تعديلات تمت أثناء الرندر
                     const current = Array.isArray(store.shipments) ? store.shipments : [];
                     const keyOf = (x) => String(x?.code ?? x?.id ?? x?._id ?? x?.waybill ?? '').trim();
                     const curMap = new Map(current.map((x) => [keyOf(x), x]).filter(([k]) => k));
@@ -11248,6 +11258,67 @@ window.loadSavedStatusRules = loadSavedStatusRules;
                 }
             }
         };
-        window[name].__exclRetPatched = true;
-    });
+        window.renderLogisticDistributionTable.__retExcl = true;
+    }
+
+    // 3) ضمان أن getMerchantWarehouseReturns لا تسقط الشحنة المعتمدة لمجرد warehouseReceived === false
+    if (typeof window.getMerchantWarehouseReturns === 'function' && !window.getMerchantWarehouseReturns.__retIncludeApproved) {
+        const origGetMerchantReturns = window.getMerchantWarehouseReturns;
+        window.getMerchantWarehouseReturns = function (merchant, ...args) {
+            const base = origGetMerchantReturns.apply(this, [merchant, ...args]);
+            const list = Array.isArray(base) ? base.slice() : [];
+            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
+            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+
+            const targetMerchant = typeof merchant === 'object' ? merchant?.name : merchant;
+            const norm = (v) =>
+                typeof _retNormAr === 'function'
+                    ? _retNormAr(v)
+                    : String(v || '').trim().toLowerCase();
+
+            const matchMerchant = (s) => {
+                if (!targetMerchant) return true;
+                if (typeof _matchesMerchantLoose === 'function') {
+                    return _matchesMerchantLoose(s, targetMerchant);
+                }
+                const mName = typeof s?.merchant === 'object' ? s?.merchant?.name : s?.merchant;
+                return norm(mName) === norm(targetMerchant);
+            };
+
+            const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+            const seen = new Set(list.map(keyOf).filter(Boolean));
+
+            shipments.forEach((s) => {
+                if (!s || s.isDeleted || s.assignedToMerchant) return;
+                if (!matchMerchant(s)) return;
+                const k = keyOf(s);
+                if (!k || seen.has(k)) return;
+
+                const isApprovedReturn =
+                    s.warehouseApproved === true ||
+                    String(s.warehouseReturnStatus || '').trim() === 'approved';
+
+                if (isApprovedReturn) {
+                    seen.add(k);
+                    list.push(s);
+                }
+            });
+
+            return list;
+        };
+        window.getMerchantWarehouseReturns.__retIncludeApproved = true;
+    }
+
+    // 4) إعادة رسم التوزيع والمرتجعات عند التحديث المجمع
+    if (typeof window.refreshDistributionAndWarehouseUI === 'function' && !window.refreshDistributionAndWarehouseUI.__retHooked) {
+        const origRefresh = window.refreshDistributionAndWarehouseUI;
+        window.refreshDistributionAndWarehouseUI = function (...args) {
+            const res = origRefresh.apply(this, args);
+            if (typeof window.renderWarehouseReturnsTable === 'function') {
+                window.renderWarehouseReturnsTable();
+            }
+            return res;
+        };
+        window.refreshDistributionAndWarehouseUI.__retHooked = true;
+    }
 })();
