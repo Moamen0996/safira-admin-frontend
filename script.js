@@ -7942,12 +7942,12 @@ window.approveWarehouseReturn = async function (codeOrId) {
         if (typeof renderWarehouseReturnsTable === 'function') renderWarehouseReturnsTable();
     }
 
-    if (typeof showNotification === 'function') {
+if (typeof showNotification === 'function') {
         if (pushed) {
             showNotification(`تم اعتماد المرتجع ${targetKey} وحفظه سحابياً بنجاح`, 'success');
         } else {
             showNotification(
-                تم اعتماد المرتجع ${targetKey} 
+                `تم اعتماد المرتجع ${targetKey} محلياً؛ تأكد من ربط دالة الرفع السحابي للشحنات حتى لا يُستبدل عند التحديث السحابي`,
                 'warning'
             );
         }
