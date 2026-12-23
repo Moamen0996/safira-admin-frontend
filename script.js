@@ -191,7 +191,6 @@ function showNotification(msg, type = 'success') {
 function generateId() {
     return '_' + Math.random().toString(36).slice(2, 11);
 }
-
 async function loadCloudData() {
     if (typeof ensureAppDataStructure === 'function') ensureAppDataStructure();
 
@@ -216,19 +215,29 @@ async function loadCloudData() {
             }
         } catch (e) {}
 
+        const getShipmentKeys = (s) => {
+            if (!s) return [];
+            return [s.id, s._id, s.code, s.waybill]
+                .filter(v => v !== undefined && v !== null && String(v).trim() !== '')
+                .map(v => String(v).trim());
+        };
+
         // 1. جلب الشحنات
         const shipmentsRes = await fetch(`${API_BASE_URL}/shipments`, { cache: 'no-store' }).catch(() => null);
         if (shipmentsRes && shipmentsRes.ok) {
             const data = await shipmentsRes.json();
             const list = data.shipments || data.data || data || [];
             if (Array.isArray(list) && list.length > 0) {
+                const previousShipments = Array.isArray(appData.shipments) ? appData.shipments.slice() : [];
+
                 const activeShipments = list.filter(serverShipment => {
                     if (!serverShipment) return false;
-                    const sId = String(serverShipment.id || serverShipment._id || serverShipment.code || serverShipment.waybill || '').trim();
-                    const isMarkedDeleted = Boolean(serverShipment.isDeleted) || (sId && deletedIdsSet.has(sId));
+                    const sKeys = getShipmentKeys(serverShipment);
+                    const sId = sKeys[0] || '';
+                    const isMarkedDeleted = Boolean(serverShipment.isDeleted) || sKeys.some(k => deletedIdsSet.has(k));
 
                     if (isMarkedDeleted && typeof recordSoftDelete === 'function') {
-                        const alreadyArchived = sId && deletedIdsSet.has(sId);
+                        const alreadyArchived = sKeys.some(k => deletedIdsSet.has(k));
                         if (!alreadyArchived) {
                             recordSoftDelete(
                                 'shipments',
@@ -236,22 +245,50 @@ async function loadCloudData() {
                                 serverShipment.deleteReason || 'محذوفة من السيرفر',
                                 serverShipment.deletedBy || null
                             );
-                            if (sId) deletedIdsSet.add(sId);
+                            sKeys.forEach(k => deletedIdsSet.add(k));
                         }
                     }
 
                     return !isMarkedDeleted;
                 });
 
-                // منع عودة الشحنات التي تم إسنادها للمندوب لجدول المخزن
                 appData.shipments = activeShipments.map(serverShipment => {
-                    const localMatch = (appData.shipments || []).find(loc =>
-                        String(loc.id || loc._id || loc.waybill) === String(serverShipment.id || serverShipment._id || serverShipment.waybill)
+                    const serverKeys = new Set(getShipmentKeys(serverShipment));
+                    const localMatch = previousShipments.find(loc =>
+                        loc && getShipmentKeys(loc).some(k => serverKeys.has(k))
                     );
-                    if (localMatch && !serverShipment.status && (localMatch.status === 'مع المندوب' || localMatch.courierAssigned)) {
+
+                    if (!localMatch) return serverShipment;
+
+                    const merged = { ...serverShipment };
+
+                    // منع عودة الشحنات التي تم إسنادها للمندوب لجدول المخزن
+                    if (!merged.status && (localMatch.status === 'مع المندوب' || localMatch.courierAssigned)) {
                         return localMatch;
                     }
-                    return serverShipment;
+
+                    // حماية اعتماد المرتجع المحلي إذا كان أحدث من نسخة السيرفر أو السيرفر لم يسجله بعد
+                    const localApproved =
+                        localMatch.warehouseApproved === true ||
+                        String(localMatch.warehouseReturnStatus || '').trim() === 'approved';
+                    const serverApproved =
+                        merged.warehouseApproved === true ||
+                        String(merged.warehouseReturnStatus || '').trim() === 'approved';
+
+                    const localTime = Date.parse(localMatch.updatedAt || localMatch.warehouseApprovedAt || 0) || 0;
+                    const serverTime = Date.parse(merged.updatedAt || merged.warehouseApprovedAt || 0) || 0;
+
+                    if (localApproved && (!serverApproved || localTime >= serverTime)) {
+                        merged.warehouseApproved = true;
+                        merged.warehouseReturnStatus = 'approved';
+                        merged.warehouseApprovedAt = localMatch.warehouseApprovedAt || merged.warehouseApprovedAt || localMatch.updatedAt;
+                        merged.warehouseReceivedAt = localMatch.warehouseReceivedAt || merged.warehouseReceivedAt || localMatch.updatedAt;
+                        merged.warehouseApprovedBy = localMatch.warehouseApprovedBy || merged.warehouseApprovedBy;
+                        merged.status = localMatch.status || merged.status || 'في المخزن';
+                        merged.updatedAt = localMatch.updatedAt || merged.updatedAt;
+                    }
+
+                    return merged;
                 });
             }
         }
@@ -280,7 +317,8 @@ async function loadCloudData() {
             }
         }
 
-        if (typeof saveData === 'function') saveData(appData);
+        if (typeof saveDataSafe === 'function') saveDataSafe();
+        else if (typeof saveData === 'function') saveData(appData);
 
         // تحديث كافة واجهات العرض والصفحات تلقائياً دون استثناء
         if (typeof renderShipmentsTable === 'function') renderShipmentsTable();
