@@ -7926,17 +7926,25 @@ window.approveWarehouseReturn = async function (codeOrId) {
         { name: 'runLockedCloudSync', fn: window.runLockedCloudSync, arg: 'warehouse_return_approved' }
     ].filter((entry) => typeof entry.fn === 'function');
 
-    let pushed = false;
+  let pushed = savedLocal;
     for (const entry of realPushers) {
         try {
-            // تجنب استدعاء saveWarehouseReturnsChanges مرتين لو تم استدعاؤها بالفعل كحفظ محلي
-            if (entry.name === 'saveWarehouseReturnsChanges' && savedLocal) {
-                pushed = true;
+            if (entry.name === 'saveWarehouseReturnsChanges') {
+                if (!savedLocal) {
+                    await entry.fn();
+                    pushed = true;
+                }
+                continue;
+            }
+            if (entry.name === 'runLockedCloudSync') {
+                // لا تستدعِ runLockedCloudSync بتمرير string لأنها تتوقع fetcher function
                 continue;
             }
             await entry.fn(entry.arg);
             pushed = true;
-        } catch (_) {}
+        } catch (err) {
+            console.warn('Warehouse return sync warning:', err);
+        }
     }
 
     if (typeof refreshWarehouseReturnsUiAfterChange === 'function') {
@@ -7948,7 +7956,7 @@ window.approveWarehouseReturn = async function (codeOrId) {
 
     if (typeof showNotification === 'function') {
         if (pushed) {
-            showNotification('تم اعتماد المرتجع ' + targetKey + ' وحفظه سحابياً بنجاح', 'success');
+            showNotification('تم اعتماد المرتجع ' + targetKey + ' وحفظه بنجاح', 'success');
         } else {
             showNotification(
                 'تم اعتماد المرتجع ' + targetKey + ' محلياً؛ تأكد من ربط المزامنة السحابية حتى لا يُستبدل',
