@@ -7857,7 +7857,20 @@ window.openReturnHandoverMemoryModal = openReturnHandoverMemoryModal;
 
 async function pushReturnApprovalToCloud(item, patch) {
     if (!item) return false;
-    const baseUrl = String(window.API_BASE_URL || '/api').replace(/\/+$/, '');
+
+    const candidates = [
+        window.API_BASE_URL,
+        window.API_URL,
+        window.BACKEND_URL,
+        localStorage.getItem('safira_api_base'),
+        localStorage.getItem('API_BASE_URL'),
+        (typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : ''),
+        '/api'
+    ]
+        .map(v => String(v || '').trim().replace(/\/+$/, ''))
+        .filter(Boolean);
+
+    const baseUrl = candidates[0] || '/api';
     const rawId = String(item.id || item._id || item.code || item.waybill || '').trim();
     const id = encodeURIComponent(rawId);
     if (!id) return false;
@@ -7869,23 +7882,39 @@ async function pushReturnApprovalToCloud(item, patch) {
         localStorage.getItem('token');
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const res = await fetch(`${baseUrl}/shipments-status?id=${id}`, {
-        method: 'PATCH',
-        headers,
-        cache: 'no-store',
-        body: JSON.stringify({
-            id: rawId,
-            code: item.code,
-            waybill: item.waybill,
-            ...patch,
-            lifecycleHistory: item.lifecycleHistory,
-            history: item.history
-        })
+    const payload = JSON.stringify({
+        id: rawId,
+        code: item.code,
+        waybill: item.waybill,
+        ...patch,
+        lifecycleHistory: item.lifecycleHistory,
+        history: item.history
     });
 
-    if (!res.ok) return false;
-    const data = await res.json().catch(() => null);
-    return Boolean(data?.success !== false);
+    const endpoints = [
+        `${baseUrl}/shipments-status?id=${id}`,
+        `${baseUrl}/shipments?id=${id}`
+    ];
+
+    for (const url of endpoints) {
+        try {
+            const res = await fetch(url, {
+                method: 'PATCH',
+                headers,
+                cache: 'no-store',
+                body: payload
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => null);
+                return Boolean(data?.success !== false);
+            }
+            if (res.status !== 404 && res.status !== 405) {
+                return false;
+            }
+        } catch (_) {}
+    }
+
+    return false;
 }
 window.pushReturnApprovalToCloud = pushReturnApprovalToCloud;
 
