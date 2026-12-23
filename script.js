@@ -7855,22 +7855,35 @@ function openReturnHandoverMemoryModal(merchantFilter = '') {
 window.openReturnHandoverMemoryModal = openReturnHandoverMemoryModal;
 
 
-async function pushReturnApprovalToCloud(item, patch) {
-    if (!item) return false;
-
-    const candidates = [
+function resolveSafiraApiBase() {
+    const direct = [
         window.API_BASE_URL,
         window.API_URL,
         window.BACKEND_URL,
         localStorage.getItem('safira_api_base'),
-        localStorage.getItem('API_BASE_URL'),
-        (typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : ''),
-        '/api'
+        localStorage.getItem('API_BASE_URL')
     ]
-        .map(v => String(v || '').trim().replace(/\/+$/, ''))
-        .filter(Boolean);
+        .map((v) => String(v || '').trim().replace(/\/+$/, ''))
+        .find(Boolean);
+    if (direct) return direct;
 
-    const baseUrl = candidates[0] || '/api';
+    try {
+        const entries = performance.getEntriesByType('resource') || [];
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const name = String(entries[i]?.name || '');
+            const idx = name.indexOf('/api/sync');
+            if (idx !== -1) return name.slice(0, idx + 4);
+        }
+    } catch (_) {}
+
+    return '/api';
+}
+
+
+async function pushReturnApprovalToCloud(item, patch) {
+    if (!item) return false;
+
+    const baseUrl = resolveSafiraApiBase().replace(/\/+$/, '');
     const rawId = String(item.id || item._id || item.code || item.waybill || '').trim();
     const id = encodeURIComponent(rawId);
     if (!id) return false;
