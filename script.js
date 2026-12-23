@@ -7227,45 +7227,187 @@ function buildReturnMemoryEntries(store) {
 // ذاكرة عمليات المرتجعات + التحديد والإسناد المباشر
 // ==========================================
 
+function _retNormAr(v) {
+    return String(v ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ى/g, 'ي')
+        .replace(/ة/g, 'ه')
+        .replace(/\s+/g, ' ');
+}
+
+function _retEsc(v) {
+    if (typeof _retMemEsc === 'function') return _retMemEsc(v);
+    if (typeof escapeMerchantText === 'function') return escapeMerchantText(v);
+    return String(v ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[m]));
+}
+
 function _getReturnShipmentKey(s) {
     return String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
 }
 
+function _extractReturnMerchantRef(s) {
+    if (!s) return '';
+    if (typeof s.merchant === 'object' && s.merchant) {
+        return s.merchant._id || s.merchant.id || s.merchant.name || s.merchant.storeName || '';
+    }
+    return s.merchantId || s.merchant || s.merchantName || s.customMerchant || '';
+}
+
+function _matchesMerchantLoose(store, candidateRef, targetRef) {
+    const t = _retNormAr(targetRef);
+    if (!t) return true;
+    const c = _retNormAr(candidateRef);
+    if (!c) return false;
+    if (c === t || c.includes(t) || t.includes(c)) return true;
+
+    if (typeof _wrMatchMerchant === 'function' && _wrMatchMerchant(store, candidateRef, targetRef)) {
+        return true;
+    }
+
+    const merchants = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store?.merchants) ? store.merchants : []);
+
+    const mObj = merchants.find(m => m && [m.id, m._id, m.name, m.storeName, m.username].some(v => _retNormAr(v) === t));
+    if (!mObj) return false;
+
+    const refs = [mObj.id, mObj._id, mObj.name, mObj.storeName, mObj.username]
+        .filter(Boolean)
+        .map(_retNormAr);
+    return refs.includes(c);
+}
+
 function _getAssignableReturnsForMerchant(store, merchantRef) {
     const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
-    const norm = v => String(v ?? '').trim().toLowerCase();
-    const target = norm(merchantRef);
 
     return shipments.filter(s => {
         if (!s || s.isDeleted || s.assignedToMerchant) return false;
-        const mRef = s.merchantId || (
-            typeof s.merchant === 'object' && s.merchant
-                ? (s.merchant._id || s.merchant.id || s.merchant.name || s.merchant.storeName)
-                : (s.merchant || s.merchantName || s.customMerchant || '')
-        );
-        const matchM = !target || (typeof _wrMatchMerchant === 'function'
-            ? _wrMatchMerchant(store, mRef, merchantRef)
-            : norm(mRef) === target);
-        if (!matchM) return false;
 
+        const mRef = _extractReturnMerchantRef(s);
+        if (!_matchesMerchantLoose(store, mRef, merchantRef)) return false;
+
+        const st = String(s.status || '').trim();
         const whOk = Boolean(
             s.warehouseApproved ||
             s.warehouseReturnStatus === 'approved' ||
             s.warehouseReceived ||
-            String(s.status || '').trim() === 'في المخزن'
+            st === 'في المخزن'
         );
         const text = [s.status, s.statusReason, s.returnReason, s.notes, s.note].join(' ');
-        const retOk = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل/i.test(text);
-        return whOk && retOk;
+        const retOk = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل|مخزن/i.test(text);
+
+        return whOk || retOk;
     });
 }
 
 function _syncExternalSelectedReturns(sourceSet) {
-    window._selectedReturnIds = new Set(sourceSet);
+    const cleanSet = new Set(Array.from(sourceSet || []).map(v => String(v || '').trim()).filter(Boolean));
+    window._selectedReturnIds = cleanSet;
     if (typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) {
         _selectedReturnIds.clear();
-        sourceSet.forEach(id => _selectedReturnIds.add(id));
+        cleanSet.forEach(id => _selectedReturnIds.add(id));
     }
+    if (typeof selectedReturnShipmentIds !== 'undefined' && selectedReturnShipmentIds instanceof Set) {
+        selectedReturnShipmentIds.clear();
+        cleanSet.forEach(id => selectedReturnShipmentIds.add(id));
+    }
+}
+
+function _getCurrentSelectedReturnsSet() {
+    if (window._selectedReturnIds instanceof Set) return window._selectedReturnIds;
+    if (typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) return _selectedReturnIds;
+    if (typeof selectedReturnShipmentIds !== 'undefined' && selectedReturnShipmentIds instanceof Set) return selectedReturnShipmentIds;
+    return new Set();
+}
+
+function _fallbackHandoverAndLog(store, merchantRef, selectedSet) {
+    const actor =
+        (typeof resolveReturnActorName === 'function' && resolveReturnActorName()) ||
+        (typeof currentUser !== 'undefined' && currentUser?.name) ||
+        'الإدارة';
+    const nowIso = new Date().toISOString();
+    let total = 0;
+    let count = 0;
+    const shipmentIds = [];
+    const items = [];
+
+    (store.shipments || []).forEach(s => {
+        if (!s || s.isDeleted || s.assignedToMerchant) return;
+        const key = _getReturnShipmentKey(s);
+        if (!selectedSet.has(key)) return;
+
+        const codVal = typeof parseNumericAmount === 'function'
+            ? parseNumericAmount(s.cod ?? s.amount, 0)
+            : (Number(s.cod ?? s.amount ?? 0) || 0);
+        const shipVal = typeof parseNumericAmount === 'function'
+            ? parseNumericAmount(s.shippingFee ?? s.mShip, 50)
+            : (Number(s.shippingFee ?? s.mShip ?? 50) || 0);
+        const deduct = codVal + shipVal;
+
+        s.assignedToMerchant = true;
+        s.assignedAt = nowIso.slice(0, 10);
+        s.assignedBy = actor;
+        s.status = 'تم التسليم للتاجر';
+
+        if (typeof appendShipmentLifecycleEvent === 'function') {
+            appendShipmentLifecycleEvent(s, 'return_assigned_to_merchant', actor, { deduction: deduct });
+        }
+
+        total += deduct;
+        count++;
+        shipmentIds.push(key);
+        items.push({
+            id: key,
+            waybill: s.waybill || s.trackingNumber || key,
+            customer: s.recipientName || s.customer || s.customerName || '',
+            phone: s.recipientPhone || s.phone || s.customerPhone || '',
+            city: s.city || s.governorate || '',
+            courier: s.courier || s.courierName || '',
+            reason: s.statusReason || s.returnReason || s.status || 'مرتجع',
+            cod: codVal,
+            shipping: shipVal
+        });
+    });
+
+    if (count === 0) return false;
+
+    const merchantsList = (store?.users && Array.isArray(store.users.merchants))
+        ? store.users.merchants
+        : (Array.isArray(store?.merchants) ? store.merchants : []);
+    const mObj = merchantsList.find(m => m && _matchesMerchantLoose(store, m.name || m.id || m._id, merchantRef));
+    if (mObj) {
+        const curWallet = typeof parseNumericAmount === 'function'
+            ? parseNumericAmount(mObj.wallet, 0)
+            : (Number(mObj.wallet) || 0);
+        mObj.wallet = curWallet - total;
+    }
+
+    if (!Array.isArray(store.returnLogs)) store.returnLogs = [];
+    store.returnLogs.unshift({
+        id: 'RET-' + Date.now(),
+        merchant: mObj?.name || merchantRef || 'غير محدد',
+        merchantId: mObj?.id || mObj?._id || '',
+        by: actor,
+        isoDate: nowIso,
+        time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+        date: new Date().toLocaleString('ar-EG'),
+        count,
+        totalDeducted: total,
+        shipmentIds,
+        items
+    });
+
+    if (typeof saveDataSafe === 'function') saveDataSafe();
+    else if (typeof saveData === 'function') saveData(store);
+    return true;
 }
 
 function renderReturnsHandoverActionBar(hostId, merchantRef) {
@@ -7276,9 +7418,7 @@ function renderReturnsHandoverActionBar(hostId, merchantRef) {
         ? getReturnsStore()
         : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
 
-    const currentSet = window._selectedReturnIds instanceof Set
-        ? window._selectedReturnIds
-        : ((typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) ? _selectedReturnIds : new Set());
+    const currentSet = _getCurrentSelectedReturnsSet();
     _syncExternalSelectedReturns(currentSet);
 
     const list = _getAssignableReturnsForMerchant(store, merchantRef);
@@ -7286,10 +7426,6 @@ function renderReturnsHandoverActionBar(hostId, merchantRef) {
     const codSum = selectedItems.reduce((a, s) => a + (Number(s.cod ?? s.amount ?? 0) || 0), 0);
     const shipSum = selectedItems.reduce((a, s) => a + (Number(s.shippingFee ?? s.mShip ?? 50) || 0), 0);
     const totalSum = codSum + shipSum;
-
-    const esc = (typeof _retMemEsc === 'function')
-        ? _retMemEsc
-        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
     host.innerHTML = `
         <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 space-y-3 text-xs" dir="rtl">
@@ -7330,20 +7466,20 @@ function renderReturnsHandoverActionBar(hostId, merchantRef) {
                         ${list.length ? list.map(s => {
                             const key = _getReturnShipmentKey(s);
                             const checked = window._selectedReturnIds.has(key) ? 'checked' : '';
-                            const mName = s.merchant?.name || s.merchant || s.customMerchant || '-';
+                            const mName = _extractReturnMerchantRef(s) || '-';
                             const cod = Number(s.cod ?? s.amount ?? 0) || 0;
                             const ship = Number(s.shippingFee ?? s.mShip ?? 50) || 0;
                             return `
                                 <tr class="hover:bg-slate-50">
                                     <td class="p-2 text-center">
-                                        <input type="checkbox" class="ret-pick-cb w-4 h-4 accent-rose-600 cursor-pointer" data-ret-key="${esc(key)}" ${checked}>
+                                        <input type="checkbox" class="ret-pick-cb w-4 h-4 accent-rose-600 cursor-pointer" data-ret-key="${_retEsc(key)}" ${checked}>
                                     </td>
-                                    <td class="p-2 font-bold">${esc(key)}</td>
-                                    <td class="p-2">${esc(mName)}</td>
-                                    <td class="p-2">${esc(s.customer || s.customerName || s.recipientName || '-')}</td>
-                                    <td class="p-2 text-rose-600 font-bold">${esc(s.statusReason || s.returnReason || s.status || 'مرتجع')}</td>
-                                    <td class="p-2 font-bold">${esc(cod)}</td>
-                                    <td class="p-2 text-blue-600 font-bold">${esc(ship)}</td>
+                                    <td class="p-2 font-bold">${_retEsc(key)}</td>
+                                    <td class="p-2">${_retEsc(mName)}</td>
+                                    <td class="p-2">${_retEsc(s.customer || s.customerName || s.recipientName || '-')}</td>
+                                    <td class="p-2 text-rose-600 font-bold">${_retEsc(s.statusReason || s.returnReason || s.status || 'مرتجع')}</td>
+                                    <td class="p-2 font-bold">${_retEsc(cod)}</td>
+                                    <td class="p-2 text-blue-600 font-bold">${_retEsc(ship)}</td>
                                 </tr>
                             `;
                         }).join('') : `
@@ -7379,22 +7515,37 @@ function renderReturnsHandoverActionBar(hostId, merchantRef) {
     });
 
     document.getElementById(`${hostId}_assignBtn`)?.addEventListener('click', () => {
-        if (window._selectedReturnIds.size === 0) {
+        const selectedSet = new Set(window._selectedReturnIds);
+        if (selectedSet.size === 0) {
             alert('حدد شحنة واحدة على الأقل الأول');
             return;
         }
         if (typeof _currentReturnMerchant !== 'undefined' && merchantRef) {
             _currentReturnMerchant = merchantRef;
         }
+
+        let handled = false;
         if (typeof assignSelectedReturns === 'function') {
             assignSelectedReturns();
+            handled = true;
         } else if (typeof processMerchantReturnsHandover === 'function') {
             activeReturnMerchant = merchantRef;
-            selectedReturnShipmentIds = new Set(window._selectedReturnIds);
+            selectedReturnShipmentIds = new Set(selectedSet);
             processMerchantReturnsHandover();
+            handled = true;
         }
+
+        const latestStore = (typeof getReturnsStore === 'function')
+            ? getReturnsStore()
+            : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+        const stillUnassigned = selectedItems.some(s => !s.assignedToMerchant);
+        if (!handled || stillUnassigned) {
+            _fallbackHandoverAndLog(latestStore, merchantRef, selectedSet);
+        }
+
         _syncExternalSelectedReturns(new Set());
         renderReturnsHandoverActionBar(hostId, merchantRef);
+        if (typeof renderWarehouseReturns === 'function') renderWarehouseReturns();
         if (typeof renderReturnMemorySection === 'function' && document.getElementById('returnMemoryModalHost')) {
             renderReturnMemorySection('returnMemoryModalHost', { merchantFilter: merchantRef });
         }
@@ -7405,6 +7556,11 @@ window.renderReturnsHandoverActionBar = renderReturnsHandoverActionBar;
 function renderReturnMemorySection(containerId, options = {}) {
     const container = document.getElementById(containerId);
     if (!container) return;
+
+    const activeEl = document.activeElement;
+    const isSearchFocused = activeEl?.id === `${containerId}_search`;
+    const selStart = isSearchFocused ? activeEl.selectionStart : null;
+    const selEnd = isSearchFocused ? activeEl.selectionEnd : null;
 
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const entries = typeof buildReturnMemoryEntries === 'function' ? buildReturnMemoryEntries(store) : [];
@@ -7425,12 +7581,9 @@ function renderReturnMemorySection(containerId, options = {}) {
         state.showAllMerchants = !baseMerchantFilter;
     }
 
-    const effectiveMerchantFilter = state.showAllMerchants ? '' : baseMerchantFilter.toLowerCase();
+    const effectiveMerchantFilter = state.showAllMerchants ? '' : baseMerchantFilter;
     const scopedEntries = effectiveMerchantFilter
-        ? entries.filter(e =>
-            String(e.merchant || '').toLowerCase().includes(effectiveMerchantFilter) ||
-            String(e.merchantId || '').toLowerCase() === effectiveMerchantFilter
-        )
+        ? entries.filter(e => _matchesMerchantLoose(store, e.merchantId || e.merchant, effectiveMerchantFilter))
         : entries;
 
     const datedKeys = scopedEntries
@@ -7440,13 +7593,14 @@ function renderReturnMemorySection(containerId, options = {}) {
 
     const latestDateKey = datedKeys[0] || '';
     const activeDate = state.date || (state.useLatestByDefault ? latestDateKey : '');
-    const query = String(state.query || '').trim().toLowerCase();
+    const query = _retNormAr(state.query);
 
     const filtered = scopedEntries.filter(entry => {
         if (activeDate && entry.dateKey !== activeDate) return false;
         if (query) {
+            const blob = _retNormAr(entry.searchBlob);
             const tokens = query.split(/\s+/).filter(Boolean);
-            return tokens.every(t => entry.searchBlob.includes(t));
+            return tokens.every(t => blob.includes(t));
         }
         return true;
     });
@@ -7458,10 +7612,6 @@ function renderReturnMemorySection(containerId, options = {}) {
     });
 
     const dayKeys = Array.from(groupedByDay.keys()).sort((a, b) => b.localeCompare(a));
-    const esc = (typeof _retMemEsc === 'function')
-        ? _retMemEsc
-        : (v) => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-
     const scopeLabel = effectiveMerchantFilter ? `تاجر: ${baseMerchantFilter}` : 'جميع التجار';
     const dateLabel = activeDate ? `آخر/محدد يوم (${activeDate})` : 'جميع الأيام';
 
@@ -7474,7 +7624,7 @@ function renderReturnMemorySection(containerId, options = {}) {
                         ذاكرة عمليات المرتجعات
                     </h3>
                     <p class="text-[11px] text-slate-500 mt-0.5">
-                        المعروض حالياً: ${esc(scopeLabel)} • ${esc(dateLabel)}
+                        المعروض حالياً: ${_retEsc(scopeLabel)} • ${_retEsc(dateLabel)}
                     </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -7494,13 +7644,13 @@ function renderReturnMemorySection(containerId, options = {}) {
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                 <div class="md:col-span-2">
-                    <input type="text" id="${containerId}_search" value="${esc(state.query)}"
+                    <input type="text" id="${containerId}_search" value="${_retEsc(state.query)}"
                         placeholder="بحث بكود، اسم تاجر، اسم عميل، رقم عميل، محافظة، مندوب، سبب، أو مبلغ..."
                         class="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-rose-500" />
                 </div>
                 <div>
-                    <input type="date" id="${containerId}_date" value="${esc(activeDate)}"
-                        class="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-rose-500" />
+                    <input type="date" id="${containerId}_date" dir="ltr" value="${_retEsc(activeDate)}"
+                        class="w-full px-3 py-2 rounded-xl border border-slate-200 text-left focus:outline-none focus:border-rose-500" />
                 </div>
             </div>
 
@@ -7513,7 +7663,7 @@ function renderReturnMemorySection(containerId, options = {}) {
                     return `
                         <div class="border border-slate-200 rounded-2xl overflow-hidden">
                             <div class="bg-slate-100 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800">
-                                <span>يوم: ${esc(day)}</span>
+                                <span>يوم: ${_retEsc(day)}</span>
                                 <span class="text-[11px] text-rose-700">
                                     ${dayTotalCount} مرتجع | إجمالي الخصم: ${dayTotalDeducted.toLocaleString()} ج.م
                                 </span>
@@ -7523,12 +7673,12 @@ function renderReturnMemorySection(containerId, options = {}) {
                                     <div class="p-3.5 space-y-2.5">
                                         <div class="flex flex-wrap items-center justify-between gap-2">
                                             <div class="flex flex-wrap items-center gap-2">
-                                                <span class="font-black text-slate-900">${esc(entry.merchant)}</span>
-                                                <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px]">#${esc(entry.id)}</span>
-                                                <span class="text-[11px] text-slate-500">بواسطة: <b>${esc(entry.actor)}</b></span>
+                                                <span class="font-black text-slate-900">${_retEsc(entry.merchant)}</span>
+                                                <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px]">#${_retEsc(entry.id)}</span>
+                                                <span class="text-[11px] text-slate-500">بواسطة: <b>${_retEsc(entry.actor)}</b></span>
                                             </div>
                                             <div class="text-[11px] text-slate-500">
-                                                ${esc(entry.dateKey)}${entry.timeText ? ` • ${esc(entry.timeText)}` : ''}
+                                                ${_retEsc(entry.dateKey)}${entry.timeText ? ` • ${_retEsc(entry.timeText)}` : ''}
                                                 <span class="mr-2 font-black text-rose-700">خصم: ${entry.totalDeducted.toLocaleString()} ج.م</span>
                                             </div>
                                         </div>
@@ -7544,14 +7694,14 @@ function renderReturnMemorySection(containerId, options = {}) {
                                                 <tbody class="divide-y">
                                                     ${entry.items.length ? entry.items.map(it => `
                                                         <tr>
-                                                            <td class="p-2 font-bold">${esc(it.waybill || it.id || '-')}</td>
-                                                            <td class="p-2">${esc(it.customer || '-')}</td>
-                                                            <td class="p-2">${esc(it.phone || '-')}</td>
-                                                            <td class="p-2">${esc(it.city || '-')}</td>
-                                                            <td class="p-2">${esc(it.courier || '-')}</td>
-                                                            <td class="p-2 text-rose-600 font-bold">${esc(it.reason || '-')}</td>
-                                                            <td class="p-2 font-bold">${esc(it.cod ?? 0)}</td>
-                                                            <td class="p-2 text-blue-600 font-bold">${esc(it.shipping ?? 0)}</td>
+                                                            <td class="p-2 font-bold">${_retEsc(it.waybill || it.id || '-')}</td>
+                                                            <td class="p-2">${_retEsc(it.customer || '-')}</td>
+                                                            <td class="p-2">${_retEsc(it.phone || '-')}</td>
+                                                            <td class="p-2">${_retEsc(it.city || '-')}</td>
+                                                            <td class="p-2">${_retEsc(it.courier || '-')}</td>
+                                                            <td class="p-2 text-rose-600 font-bold">${_retEsc(it.reason || '-')}</td>
+                                                            <td class="p-2 font-bold">${_retEsc(it.cod ?? 0)}</td>
+                                                            <td class="p-2 text-blue-600 font-bold">${_retEsc(it.shipping ?? 0)}</td>
                                                         </tr>
                                                     `).join('') : `
                                                         <tr><td colspan="8" class="p-2.5 text-center text-slate-400">لا توجد تفاصيل شحنات محفوظة في هذا السجل (${entry.count} شحنة)</td></tr>
@@ -7573,10 +7723,18 @@ function renderReturnMemorySection(containerId, options = {}) {
         </div>
     `;
 
-    document.getElementById(`${containerId}_search`)?.addEventListener('input', (e) => {
+    const searchInput = document.getElementById(`${containerId}_search`);
+    searchInput?.addEventListener('input', (e) => {
         state.query = e.target.value || '';
         renderReturnMemorySection(containerId, options);
     });
+    if (isSearchFocused && searchInput) {
+        searchInput.focus();
+        if (typeof selStart === 'number' && typeof selEnd === 'number') {
+            try { searchInput.setSelectionRange(selStart, selEnd); } catch (_) {}
+        }
+    }
+
     document.getElementById(`${containerId}_date`)?.addEventListener('change', (e) => {
         state.date = e.target.value || '';
         state.useLatestByDefault = !state.date;
@@ -7625,7 +7783,6 @@ window.approveWarehouseReturn = async function (codeOrId) {
     const targetKey = String(codeOrId ?? '').trim();
     if (!targetKey) return;
 
-    // 1) تحقق صلاحية بديل آمن (يحترم hasPermission لو كانت موجودة ولا يعتمد على ROLE_PERMISSION_PRESETS)
     const currentUser =
         window.currentUser ||
         window.appData?.currentUser ||
@@ -7653,12 +7810,8 @@ window.approveWarehouseReturn = async function (codeOrId) {
         return;
     }
 
-    // 2) بحث عن المرتجع من المخزن أولاً ثم من store.shipments / window.appData.shipments
     const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
-    const sourceList =
-        typeof getWarehouseReturnsSourceList === 'function'
-            ? getWarehouseReturnsSourceList()
-            : [];
+    const sourceList = typeof getWarehouseReturnsSourceList === 'function' ? getWarehouseReturnsSourceList() : [];
     const fallbackList = Array.isArray(store?.shipments)
         ? store.shipments
         : Array.isArray(window.appData?.shipments)
