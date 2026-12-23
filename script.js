@@ -11330,3 +11330,82 @@ window.loadSavedStatusRules = loadSavedStatusRules;
         window.refreshDistributionAndWarehouseUI.__retHooked = true;
     }
 })();
+
+// ==========================================
+// إصلاح نداء المزامنة داخل approveWarehouseReturn + حماية السحابة
+// ==========================================
+(function fixWarehouseReturnCloudPush() {
+    if (typeof window.approveWarehouseReturn !== 'function' || window.approveWarehouseReturn.__safePush) return;
+    const origApprove = window.approveWarehouseReturn;
+
+    window.approveWarehouseReturn = async function (codeOrId) {
+        const key = String(codeOrId ?? '').trim();
+        const res = await origApprove.apply(this, arguments);
+
+        const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
+        const item = (Array.isArray(store?.shipments) ? store.shipments : []).find(
+            (s) => s && !s.isDeleted && [s.code, s.id, s._id, s.waybill].some((v) => String(v ?? '').trim() === key)
+        );
+
+        if (item && item.warehouseApproved === true) {
+            const nowIso = new Date().toISOString();
+            item.updatedAt = item.updatedAt || nowIso;
+
+            try {
+                if (typeof window.saveDataSafe === 'function') window.saveDataSafe();
+                else if (typeof window.saveData === 'function') window.saveData(store);
+            } catch (_) {}
+
+            try {
+                if (typeof window.syncItemToStoreShipments === 'function') {
+                    window.syncItemToStoreShipments(key, {
+                        warehouseApproved: true,
+                        warehouseReturnStatus: 'approved',
+                        warehouseApprovedAt: item.warehouseApprovedAt || nowIso,
+                        warehouseReceivedAt: item.warehouseReceivedAt || nowIso,
+                        warehouseApprovedBy: item.warehouseApprovedBy || 'المخزن',
+                        status: 'في المخزن',
+                        updatedAt: item.updatedAt
+                    });
+                }
+            } catch (_) {}
+        }
+
+        return res;
+    };
+    window.approveWarehouseReturn.__safePush = true;
+})();
+
+// ==========================================
+// تشغيل التحديث السحابي تلقائياً عند فتح التطبيق قبل الدخول
+// ==========================================
+(function autoSyncCloudOnBoot() {
+    if (window.__safiraAutoCloudSyncBound) return;
+    window.__safiraAutoCloudSyncBound = true;
+
+    let running = false;
+    let done = false;
+
+    const triggerInitialCloudLoad = async (reason) => {
+        if (running || done) return;
+        if (typeof window.loadCloudData !== 'function') return;
+
+        running = true;
+        try {
+            await window.loadCloudData({ reason, preLogin: true });
+            done = true;
+        } catch (err) {
+            console.warn('Initial cloud sync skipped/failed:', err);
+        } finally {
+            running = false;
+        }
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => triggerInitialCloudLoad('dom_ready'), { once: true });
+    } else {
+        triggerInitialCloudLoad('immediate');
+    }
+
+    window.addEventListener('load', () => triggerInitialCloudLoad('window_load'), { once: true });
+})();
