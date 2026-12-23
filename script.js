@@ -6723,10 +6723,23 @@ function renderWarehouseReturns() {
 }
 window.renderWarehouseReturns = renderWarehouseReturns;
 
+function _getMrmReturnKey(s) {
+    return String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+}
+
+function _syncMrmSelectedSet(nextSet) {
+    const clean = new Set(Array.from(nextSet || []).map(v => String(v || '').trim()).filter(Boolean));
+    _selectedReturnIds = clean;
+    window._selectedReturnIds = new Set(clean);
+}
+
 function openMerchantReturnsCard(merchant) {
-    const store = getReturnsStore();
+    const store = typeof getReturnsStore === 'function'
+        ? getReturnsStore()
+        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+
     _currentReturnMerchant = merchant;
-    _selectedReturnIds = new Set();
+    _syncMrmSelectedSet(new Set());
 
     const isReturnShipment = (s) => {
         if (typeof isReturnStatus === 'function' && isReturnStatus(s)) return true;
@@ -6751,26 +6764,37 @@ function openMerchantReturnsCard(merchant) {
 
         const whOk = Boolean(
             s.warehouseApproved ||
-            s.warehouseReturnStatus === 'approved' ||
             s.warehouseReceived ||
-            String(s.status || '').trim() === 'في المخزن'
+            s.returnAssignedToWarehouse ||
+            ['approved', 'pending', 'pending_admin_approval'].includes(String(s.warehouseReturnStatus || '').trim()) ||
+            ['في المخزن', 'مرتجع'].includes(String(s.status || '').trim())
         );
 
-        return _wrMatchMerchant(store, mRef, merchant) && whOk && isReturnShipment(s);
+        const matchMerchant = typeof _wrMatchMerchant === 'function'
+            ? _wrMatchMerchant(store, mRef, merchant)
+            : (typeof _matchesMerchantLoose === 'function'
+                ? _matchesMerchantLoose(store, mRef, merchant)
+                : String(mRef || '').trim().toLowerCase() === String(merchant || '').trim().toLowerCase());
+
+        return matchMerchant && whOk && isReturnShipment(s);
     });
 
     const titleEl = document.getElementById('mrmTitle');
-    if (titleEl) titleEl.textContent = 'ذاكرة وإسناد مرتجعات التاجر - ' + merchant + ' (' + rawReturns.length + ' مرتجع)';
+    if (titleEl) {
+        titleEl.textContent = 'ذاكرة وإسناد مرتجعات التاجر - ' + merchant + ' (' + rawReturns.length + ' مرتجع)';
+    }
 
+    const nextSelected = new Set();
     const bodyEl = document.getElementById('mrmBody');
     if (bodyEl) {
         bodyEl.innerHTML = rawReturns.length ? rawReturns.map(s => {
-            const sid = String(s.code || s.id || s._id || s.waybill || '');
+            const sid = _getMrmReturnKey(s);
+            if (sid) nextSelected.add(sid);
             const cod = Number(s.cod ?? s.amount ?? 0) || 0;
             const ship = Number(s.shippingFee ?? s.mShip ?? 50) || 0;
             const days = typeof daysInWarehouse === 'function' ? daysInWarehouse(s) : 0;
             const reason = s.statusReason || s.returnReason || s.notes || s.status || 'مرتجع';
-            return '<tr>'
+            return '<tr data-return-key="' + escapeReturnHtml(sid) + '">'
                 + '<td><input type="checkbox" checked onchange="toggleReturnSelect(\'' + escapeJsSingleArg(sid) + '\',this.checked)"></td>'
                 + '<td>' + escapeReturnHtml(sid) + '</td>'
                 + '<td>' + escapeReturnHtml(s.customer || s.customerName || s.recipientName || '-') + '</td>'
@@ -6781,28 +6805,32 @@ function openMerchantReturnsCard(merchant) {
                 + '<td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td>'
                 + '</tr>';
         }).join('') : '<tr><td colspan="8" class="text-center text-slate-400 py-3">لا توجد مرتجعات جاهزة للإسناد لهذا التاجر</td></tr>';
-
-        // مزامنة الـ Set مع الشحنات المحددة افتراضياً لتسهيل الإسناد الفوري
-        rawReturns.forEach(s => {
-            const sid = String(s.code || s.id || s._id || s.waybill || '');
-            if (sid) _selectedReturnIds.add(sid);
-        });
     }
+
+    _syncMrmSelectedSet(nextSelected);
 
     const logHost = document.getElementById('mrmMemoryHost') || document.getElementById('mrmLog');
     if (logHost) {
         if (typeof renderReturnMemorySection === 'function') {
             logHost.id = 'mrmMemoryHost';
+            logHost.classList.remove('hidden');
             renderReturnMemorySection('mrmMemoryHost', { merchantFilter: merchant });
         } else {
             const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : [])
-                .filter(l => l && _wrMatchMerchant(store, l.merchantId || l.merchant, merchant))
+                .filter(l => l && (typeof _wrMatchMerchant === 'function'
+                    ? _wrMatchMerchant(store, l.merchantId || l.merchant, merchant)
+                    : true))
                 .slice(-5).reverse();
             logHost.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
         }
     }
 
-    updateReturnSummary();
+    if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+        renderReturnsHandoverActionBar('mrmPickerHost', merchant);
+    }
+
+    if (typeof updateReturnSummary === 'function') updateReturnSummary();
+
     const modalEl = document.getElementById('merchantReturnsModal');
     if (modalEl) {
         modalEl.classList.remove('hidden');
@@ -6819,21 +6847,33 @@ function closeMerchantReturnsModal() {
 window.closeMerchantReturnsModal = closeMerchantReturnsModal;
 
 function toggleReturnSelect(id, checked) {
-    const key = String(id ?? '');
-    if (checked) _selectedReturnIds.add(key);
-    else _selectedReturnIds.delete(key);
-    updateReturnSummary();
+    const key = String(id ?? '').trim();
+    const next = new Set(_selectedReturnIds);
+    if (checked && key) next.add(key);
+    else next.delete(key);
+    _syncMrmSelectedSet(next);
+
+    if (typeof updateReturnSummary === 'function') updateReturnSummary();
+    if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+        renderReturnsHandoverActionBar('mrmPickerHost', _currentReturnMerchant);
+    }
 }
 window.toggleReturnSelect = toggleReturnSelect;
 
 function selectAllMerchantReturns(v) {
-    _selectedReturnIds = new Set();
+    const next = new Set();
     document.querySelectorAll('#mrmBody input[type=checkbox]').forEach(cb => {
         cb.checked = Boolean(v);
-        const idText = cb.closest('tr')?.children?.[1]?.textContent?.trim() || '';
-        if (v && idText) _selectedReturnIds.add(idText);
+        const row = cb.closest('tr');
+        const key = String(row?.getAttribute('data-return-key') || row?.children?.[1]?.textContent || '').trim();
+        if (v && key) next.add(key);
     });
-    updateReturnSummary();
+    _syncMrmSelectedSet(next);
+
+    if (typeof updateReturnSummary === 'function') updateReturnSummary();
+    if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+        renderReturnsHandoverActionBar('mrmPickerHost', _currentReturnMerchant);
+    }
 }
 window.selectAllMerchantReturns = selectAllMerchantReturns;
 
