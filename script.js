@@ -11061,4 +11061,108 @@ window.loadSavedStatusRules = loadSavedStatusRules;
     } else {
         scheduleGlobalUIUpdate(120);
     }
+
+// ==========================================
+// تطبيق الخيار الأول: مصدر مخزن منضبط + إشارة بانتظار الاعتماد
+// ==========================================
+
+(function applyWarehouseReturnsOptionOne() {
+    if (typeof window.getWarehouseReturnsSourceList === 'function' && !window.getWarehouseReturnsSourceList.__optOnePatched) {
+        const origSourceList = window.getWarehouseReturnsSourceList;
+
+        window.getWarehouseReturnsSourceList = function (...args) {
+            const base = origSourceList.apply(this, args);
+            const list = Array.isArray(base) ? base.slice() : [];
+            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
+            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+
+            const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+            const seen = new Set(list.map(keyOf).filter(Boolean));
+
+            shipments.forEach((s) => {
+                if (!s || s.isDeleted || s.assignedToMerchant) return;
+                const k = keyOf(s);
+                if (!k || seen.has(k)) return;
+
+                const text = [s.status, s.statusReason, s.returnReason, s.notes, s.note].join(' ');
+                const isRet = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+                const whStatus = String(s.warehouseReturnStatus || '').trim();
+                const inWarehouseFlow = Boolean(
+                    s.warehouseApproved ||
+                    s.warehouseReceived ||
+                    s.returnAssignedToWarehouse ||
+                    ['approved', 'pending', 'pending_admin_approval'].includes(whStatus) ||
+                    String(s.status || '').trim() === 'في المخزن'
+                );
+
+                if (isRet && inWarehouseFlow) {
+                    seen.add(k);
+                    list.push(s);
+                }
+            });
+
+            return list;
+        };
+        window.getWarehouseReturnsSourceList.__optOnePatched = true;
+    }
+
+    // ربط التحديد والإسناد في الكارت بالمعتمد/المستلم فقط ومنع إسناد غير المعتمد
+    if (typeof window.openMerchantReturnsCard === 'function' && !window.openMerchantReturnsCard.__optOneGuard) {
+        const origOpen = window.openMerchantReturnsCard;
+
+        window.openMerchantReturnsCard = function (merchant, ...rest) {
+            const res = origOpen.apply(this, [merchant, ...rest]);
+
+            const store = typeof getReturnsStore === 'function' ? getReturnsStore() : window.appData;
+            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+            const bodyEl = document.getElementById('mrmBody');
+
+            if (bodyEl) {
+                const blockedKeys = new Set();
+
+                bodyEl.querySelectorAll('tr').forEach((tr) => {
+                    const key = String(tr.getAttribute('data-return-key') || tr.children?.[1]?.textContent || '').trim();
+                    if (!key) return;
+
+                    const s = shipments.find(item =>
+                        item && !item.isDeleted &&
+                        [item.code, item.id, item._id, item.waybill].some(v => String(v ?? '').trim() === key)
+                    );
+                    if (!s) return;
+
+                    const isApproved = Boolean(s.warehouseApproved || s.warehouseReturnStatus === 'approved');
+                    if (!isApproved) {
+                        blockedKeys.add(key);
+                        const cb = tr.querySelector('input[type="checkbox"]');
+                        if (cb) {
+                            cb.checked = false;
+                            cb.disabled = true;
+                            cb.title = 'يلزم اعتماد استلام المخزن أولاً';
+                        }
+                        tr.classList.add('opacity-70', 'bg-amber-50/50');
+                        const reasonCell = tr.children?.[3];
+                        if (reasonCell && !reasonCell.dataset.optOneTagged) {
+                            reasonCell.dataset.optOneTagged = '1';
+                            reasonCell.innerHTML += ' <span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">بانتظار اعتماد المخزن</span>';
+                        }
+                    }
+                });
+
+                if (typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) {
+                    blockedKeys.forEach(k => _selectedReturnIds.delete(k));
+                }
+                if (window._selectedReturnIds instanceof Set) {
+                    blockedKeys.forEach(k => window._selectedReturnIds.delete(k));
+                }
+                if (typeof updateReturnSummary === 'function') updateReturnSummary();
+                if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+                    renderReturnsHandoverActionBar('mrmPickerHost', merchant);
+                }
+            }
+
+            return res;
+        };
+        window.openMerchantReturnsCard.__optOneGuard = true;
+    }
 })();
+
