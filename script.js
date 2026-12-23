@@ -7868,14 +7868,14 @@ window.approveWarehouseReturn = async function (codeOrId) {
     const item = sourceList.find(matchFn) || fallbackList.find(matchFn);
     if (!item) {
         if (typeof showNotification === 'function') {
-            showNotification(`تعذر العثور على المرتجع ${targetKey}`, 'warning');
+            showNotification('تعذر العثور على المرتجع ' + targetKey, 'warning');
         }
         return;
     }
 
     if (item.warehouseApproved === true && item.warehouseReturnStatus === 'approved') {
         if (typeof showNotification === 'function') {
-            showNotification(`المرتجع ${targetKey} معتمد مسبقاً`, 'info');
+            showNotification('المرتجع ' + targetKey + ' معتمد مسبقاً', 'info');
         }
         return;
     }
@@ -7908,30 +7908,34 @@ window.approveWarehouseReturn = async function (codeOrId) {
         appendShipmentLifecycleEvent(item, 'warehouse_return_approved', actor, { status: 'في المخزن' });
     }
 
+    let savedLocal = false;
     if (typeof saveWarehouseReturnsChanges === 'function') {
         await saveWarehouseReturnsChanges();
+        savedLocal = true;
     } else if (typeof saveDataSafe === 'function') {
         saveDataSafe();
+        savedLocal = true;
     } else if (typeof saveData === 'function') {
         saveData(store);
+        savedLocal = true;
     }
 
-    // دفع التحديث للسحابة إن وُجدت دالة مزامنة صاعدة
-    const cloudPushers = [
-        window.syncShipmentToCloud,
-        window.pushWarehouseReturnApproval,
-        window.syncToCloud,
-        window.pushCloudSync,
-        window.saveDataToCloud,
-        window.saveCloudData
-    ].filter(fn => typeof fn === 'function');
+    // دفع التحديث للسحابة باستخدام الدوال الفعلية المتاحة في المشروع
+    const realPushers = [
+        { name: 'saveWarehouseReturnsChanges', fn: window.saveWarehouseReturnsChanges, arg: item },
+        { name: 'runLockedCloudSync', fn: window.runLockedCloudSync, arg: 'warehouse_return_approved' }
+    ].filter((entry) => typeof entry.fn === 'function');
 
     let pushed = false;
-    for (const fn of cloudPushers) {
+    for (const entry of realPushers) {
         try {
-            await fn(item);
+            // تجنب استدعاء saveWarehouseReturnsChanges مرتين لو تم استدعاؤها بالفعل كحفظ محلي
+            if (entry.name === 'saveWarehouseReturnsChanges' && savedLocal) {
+                pushed = true;
+                continue;
+            }
+            await entry.fn(entry.arg);
             pushed = true;
-            break;
         } catch (_) {}
     }
 
@@ -7942,17 +7946,18 @@ window.approveWarehouseReturn = async function (codeOrId) {
         if (typeof renderWarehouseReturnsTable === 'function') renderWarehouseReturnsTable();
     }
 
-if (typeof showNotification === 'function') {
+    if (typeof showNotification === 'function') {
         if (pushed) {
-            showNotification(`تم اعتماد المرتجع ${targetKey} وحفظه سحابياً بنجاح`, 'success');
+            showNotification('تم اعتماد المرتجع ' + targetKey + ' وحفظه سحابياً بنجاح', 'success');
         } else {
             showNotification(
-                `تم اعتماد المرتجع ${targetKey} محلياً؛ تأكد من ربط دالة الرفع السحابي للشحنات حتى لا يُستبدل عند التحديث السحابي`,
+                'تم اعتماد المرتجع ' + targetKey + ' محلياً؛ تأكد من ربط المزامنة السحابية حتى لا يُستبدل',
                 'warning'
             );
         }
     }
 };
+
 // ==========================================
 // نظام سجل المحذوفات الناعمة (الأرشيف الشامل)
 // ==========================================
