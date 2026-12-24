@@ -7566,7 +7566,7 @@ function renderReturnsHandoverActionBar(hostId, merchantRef) {
                         ${list.length ? list.map(s => {
                             const key = _getReturnShipmentKey(s);
                             const checked = window._selectedReturnIds.has(key) ? 'checked' : '';
-                            const mName = _extractReturnMerchantRef(s) || '-';
+                            const mName = s.merchantName || (typeof s.merchant === 'object' ? s.merchant?.name : s.merchant) || _extractReturnMerchantRef(s) || '-';
                             const cod = Number(s.cod ?? s.amount ?? 0) || 0;
                             const ship = Number(s.shippingFee ?? s.mShip ?? 50) || 0;
                             return `
