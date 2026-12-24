@@ -11650,3 +11650,72 @@ window.loadSavedStatusRules = loadSavedStatusRules;
 
     window.addEventListener('load', () => triggerInitialCloudLoad('window_load'), { once: true });
 })();
+
+// ==========================================
+// تثبيت حالة تحديد مرتجعات التاجر ومنع إلغاء الـ checkbox بعد change
+// ==========================================
+(function lockMerchantReturnsCheckboxSelection() {
+    if (window.__mrmSelectionLockBound) return;
+    window.__mrmSelectionLockBound = true;
+
+    const getSelectionSet = () => {
+        if (!(window._selectedReturnIds instanceof Set)) {
+            window._selectedReturnIds = new Set(
+                Array.isArray(window._selectedReturnIds) ? window._selectedReturnIds : []
+            );
+        }
+        return window._selectedReturnIds;
+    };
+
+    const syncAllSelectionStores = (set) => {
+        window._selectedReturnIds = set;
+        if (typeof window._syncExternalSelectedReturns === 'function') {
+            try { window._syncExternalSelectedReturns(set); } catch (_) {}
+        }
+        if (typeof window._syncMrmSelectedSet === 'function') {
+            try { window._syncMrmSelectedSet(set); } catch (_) {}
+        }
+    };
+
+    document.addEventListener('change', (e) => {
+        const cb = e.target instanceof HTMLInputElement && e.target.type === 'checkbox'
+            ? e.target
+            : null;
+        if (!cb || !cb.classList.contains('ret-pick-cb')) return;
+        if (!cb.closest('#merchantReturnsModal')) return;
+
+        const key = String(cb.dataset.retKey || '').trim();
+        if (!key) return;
+
+        // منع مستمعي change المتأخرين من تصفير الاختيار بعد هذه اللحظة
+        e.stopImmediatePropagation();
+
+        const set = new Set(getSelectionSet());
+        if (cb.checked) set.add(key);
+        else set.delete(key);
+
+        syncAllSelectionStores(set);
+
+        // تحديث عداد شريط الإسناد مباشرة دون مسح الصفوف
+        const host = cb.closest('#mrmPickerHost, #merchantReturnsHandoverHost, #returnHandoverPickerHost');
+        if (host) {
+            const totalRows = host.querySelectorAll('.ret-pick-cb').length;
+            const checkedCount = [...host.querySelectorAll('.ret-pick-cb')].filter(el => set.has(String(el.dataset.retKey || '').trim())).length;
+            host.querySelectorAll('*').forEach((el) => {
+                if (el.children.length === 0 && /محدد:\s*\d+\s*\/\s*\d+/.test(el.textContent || '')) {
+                    el.textContent = el.textContent.replace(/محدد:\s*\d+\s*\/\s*\d+/, `محدد: ${checkedCount} / ${totalRows}`);
+                }
+            });
+        }
+
+        if (typeof window.updateReturnSummary === 'function') {
+            try { window.updateReturnSummary(); } catch (_) {}
+        }
+
+        // تأكيد بقاء الـ checkbox على حالته بعد أي إعادة مزامنة فورية
+        requestAnimationFrame(() => {
+            const currentCb = document.querySelector(`#merchantReturnsModal .ret-pick-cb[data-ret-key="${CSS.escape(key)}"]`);
+            if (currentCb) currentCb.checked = set.has(key);
+        });
+    }, true);
+})();
