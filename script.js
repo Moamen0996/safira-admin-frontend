@@ -7365,14 +7365,35 @@ function _matchesMerchantLoose(store, candidateRef, targetRef) {
 
 function _getAssignableReturnsForMerchant(store, merchantRef) {
     const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
+    const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const target = norm(
+        typeof merchantRef === 'object'
+            ? (merchantRef?.id || merchantRef?.name || '')
+            : merchantRef
+    );
 
-    return shipments.filter(s => {
-        if (!s || s.isDeleted || s.assignedToMerchant) return false;
+    return shipments.filter((s) => {
+        if (!s || s.isDeleted || s.assignedToMerchant || s.merchantReturned || s.returnSettled) {
+            return false;
+        }
 
-        const mRef = _extractReturnMerchantRef(s);
-        if (!_matchesMerchantLoose(store, mRef, merchantRef)) return false;
+        const mRef = typeof _extractReturnMerchantRef === 'function' ? _extractReturnMerchantRef(s) : '';
+        const looseOk = typeof _matchesMerchantLoose === 'function'
+            ? _matchesMerchantLoose(store, mRef, merchantRef)
+            : false;
 
-        const st = String(s.status || '').trim();
+        const candidates = [
+            s.merchantId,
+            s.merchantCode,
+            typeof s.merchant === 'object' ? s.merchant?.id : s.merchant,
+            s.merchantName,
+            mRef
+        ].map(norm).filter(Boolean);
+
+        const merchantOk = looseOk || (!target ? true : candidates.includes(target));
+        if (!merchantOk) return false;
+
+        const st = norm(s.status);
         const whOk = Boolean(
             s.warehouseApproved ||
             s.warehouseReturnStatus === 'approved' ||
@@ -7380,7 +7401,8 @@ function _getAssignableReturnsForMerchant(store, merchantRef) {
             st === 'في المخزن'
         );
         const text = [s.status, s.statusReason, s.returnReason, s.notes, s.note].join(' ');
-        const retOk = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل|مخزن/i.test(text);
+        const retOk = (typeof isReturnStatus === 'function' && isReturnStatus(s)) ||
+            /مرتجع|رفض|ملغي|مؤجل|مخزن/i.test(text);
 
         return whOk || retOk;
     });
