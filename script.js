@@ -6776,7 +6776,12 @@ function openMerchantReturnsCard(merchant) {
         ? getReturnsStore()
         : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
 
-    _currentReturnMerchant = merchant;
+    const merchantLabel = typeof merchant === 'object'
+        ? (merchant?.name || merchant?.storeName || merchant?.merchantName || merchant?.id || '')
+        : String(merchant || '').trim();
+
+    _currentReturnMerchant = merchantLabel || merchant;
+    window.activeReturnMerchant = _currentReturnMerchant;
     _syncMrmSelectedSet(new Set());
 
     const isReturnShipment = (s) => {
@@ -6792,7 +6797,7 @@ function openMerchantReturnsCard(merchant) {
     };
 
     const rawReturns = (Array.isArray(store.shipments) ? store.shipments : []).filter(s => {
-        if (!s || s.isDeleted || s.assignedToMerchant) return false;
+        if (!s || s.isDeleted || s.assignedToMerchant || s.merchantReturned || s.returnSettled) return false;
 
         const mRef = s.merchantId || (
             typeof s.merchant === 'object'
@@ -6812,14 +6817,19 @@ function openMerchantReturnsCard(merchant) {
             ? _wrMatchMerchant(store, mRef, merchant)
             : (typeof _matchesMerchantLoose === 'function'
                 ? _matchesMerchantLoose(store, mRef, merchant)
-                : String(mRef || '').trim().toLowerCase() === String(merchant || '').trim().toLowerCase());
+                : String(mRef || '').trim().toLowerCase() === merchantLabel.toLowerCase());
 
         return matchMerchant && whOk && isReturnShipment(s);
     });
 
+    const modalEl = document.getElementById('merchantReturnsModal');
+    if (modalEl && merchantLabel) {
+        modalEl.dataset.merchantRef = merchantLabel;
+    }
+
     const titleEl = document.getElementById('mrmTitle');
     if (titleEl) {
-        titleEl.textContent = 'ذاكرة وإسناد مرتجعات التاجر - ' + merchant + ' (' + rawReturns.length + ' مرتجع)';
+        titleEl.textContent = 'ذاكرة وإسناد مرتجعات التاجر - ' + merchantLabel + ' (' + rawReturns.length + ' مرتجع)';
     }
 
     const nextSelected = new Set();
@@ -6843,40 +6853,84 @@ function openMerchantReturnsCard(merchant) {
                 + '<td>محاولة ' + escapeReturnHtml(s.attempt || 1) + '</td>'
                 + '</tr>';
         }).join('') : '<tr><td colspan="8" class="text-center text-slate-400 py-3">لا توجد مرتجعات جاهزة للإسناد لهذا التاجر</td></tr>';
+
+        // إخفاء الجدول القديم الفارغ فقط إذا كان شريط الإسناد الجديد سيظهر وفيه مرتجعات
+        const legacyTable = bodyEl.closest('table');
+        if (legacyTable && rawReturns.length > 0) {
+            legacyTable.classList.add('hidden');
+        } else if (legacyTable) {
+            legacyTable.classList.remove('hidden');
+        }
     }
 
     _syncMrmSelectedSet(nextSelected);
 
-    const logHost = document.getElementById('mrmMemoryHost') || document.getElementById('mrmLog');
-    if (logHost) {
-        if (typeof renderReturnMemorySection === 'function') {
+    // ضمان وجود حاويات الحقن داخل جسم المودال (وليس عائمة خارجه)
+    let pickerHost = document.getElementById('mrmPickerHost') || modalEl?.querySelector('#merchantReturnsHandoverHost');
+    let logHost = document.getElementById('mrmMemoryHost') || document.getElementById('mrmLog') || modalEl?.querySelector('#merchantReturnsMemoryHost');
+
+    if (modalEl) {
+        const modalBody =
+            bodyEl?.closest('.space-y-3, .space-y-4, .modal-body, .p-4, .p-5') ||
+            bodyEl?.parentElement ||
+            modalEl;
+
+        if (!pickerHost) {
+            pickerHost = document.createElement('div');
+            pickerHost.id = 'mrmPickerHost';
+            pickerHost.className = 'mb-3';
+            if (bodyEl?.closest('table')) {
+                bodyEl.closest('table').insertAdjacentElement('beforebegin', pickerHost);
+            } else {
+                modalBody.prepend(pickerHost);
+            }
+        } else {
+            pickerHost.id = 'mrmPickerHost';
+            pickerHost.classList.remove('hidden');
+        }
+
+        if (!logHost) {
+            logHost = document.createElement('div');
+            logHost.id = 'mrmMemoryHost';
+            logHost.className = 'mt-3';
+            modalBody.appendChild(logHost);
+        } else {
             logHost.id = 'mrmMemoryHost';
             logHost.classList.remove('hidden');
-            renderReturnMemorySection('mrmMemoryHost', { merchantFilter: merchant });
-        } else {
-            const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : [])
-                .filter(l => l && (typeof _wrMatchMerchant === 'function'
-                    ? _wrMatchMerchant(store, l.merchantId || l.merchant, merchant)
-                    : true))
-                .slice(-5).reverse();
-            logHost.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
         }
     }
 
-    if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
-        renderReturnsHandoverActionBar('mrmPickerHost', merchant);
-    }
+    const renderHosts = () => {
+        if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+            renderReturnsHandoverActionBar('mrmPickerHost', merchant);
+        }
+        if (logHost) {
+            if (typeof renderReturnMemorySection === 'function') {
+                renderReturnMemorySection('mrmMemoryHost', { merchantFilter: merchant });
+            } else {
+                const logs = (Array.isArray(store.returnLogs) ? store.returnLogs : [])
+                    .filter(l => l && (typeof _wrMatchMerchant === 'function'
+                        ? _wrMatchMerchant(store, l.merchantId || l.merchant, merchant)
+                        : true))
+                    .slice(-5).reverse();
+                logHost.innerHTML = logs.map(l => 'تم الاسناد بواسطة ' + escapeReturnHtml(l.by || 'الإدارة') + ' - بتاريخ ' + escapeReturnHtml(l.date || l.at || '') + ' - ' + escapeReturnHtml(l.count || 0) + ' شحنات - خصم ' + escapeReturnHtml(l.totalDeducted ?? l.total ?? 0) + ' ج').join('<br>') || 'مفيش اسناد سابق';
+            }
+        }
+    };
+
+    renderHosts();
 
     if (typeof updateReturnSummary === 'function') updateReturnSummary();
 
-    const modalEl = document.getElementById('merchantReturnsModal');
     if (modalEl) {
         modalEl.classList.remove('hidden');
     } else if (typeof openReturnHandoverMemoryModal === 'function') {
         openReturnHandoverMemoryModal(merchant);
     }
+
+    // إعادة رسم احتياطية بعد المزامنة السحابية لتفادي أي تصفير متأخر
+    setTimeout(renderHosts, 180);
 }
-window.openMerchantReturnsCard = openMerchantReturnsCard;
 
 function closeMerchantReturnsModal() {
     const modalEl = document.getElementById('merchantReturnsModal');
