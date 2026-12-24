@@ -7940,7 +7940,7 @@ window.pushReturnApprovalToCloud = pushReturnApprovalToCloud;
     if (typeof window.approveWarehouseReturn !== 'function' || window.approveWarehouseReturn.__safePush) return;
     const origApprove = window.approveWarehouseReturn;
 
-    window.approveWarehouseReturn = async function (codeOrId) {
+    const wrappedApprove = async function (codeOrId) {
         const key = String(codeOrId ?? '').trim();
         const res = await origApprove.apply(this, arguments);
 
@@ -7951,22 +7951,33 @@ window.pushReturnApprovalToCloud = pushReturnApprovalToCloud;
 
         if (item && item.warehouseApproved === true) {
             const nowIso = new Date().toISOString();
+            const actor =
+                item.warehouseApprovedBy ||
+                (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن');
+
             const patch = {
                 warehouseApproved: true,
+                warehouseReceived: true,
+                returnAssignedToWarehouse: true,
                 warehouseReturnStatus: 'approved',
                 warehouseApprovedAt: item.warehouseApprovedAt || nowIso,
                 warehouseReceivedAt: item.warehouseReceivedAt || nowIso,
-                warehouseApprovedBy: item.warehouseApprovedBy || 'المخزن',
-                status: item.status || 'في المخزن',
-                updatedAt: item.updatedAt || nowIso
+                warehouseApprovedBy: actor,
+                status: 'في المخزن',
+                updatedAt: nowIso
             };
 
-            item.updatedAt = patch.updatedAt;
+            Object.assign(item, patch);
 
+            let cloudSaved = false;
             try {
-                if (typeof window.saveDataSafe === 'function') window.saveDataSafe();
-                else if (typeof window.saveData === 'function') window.saveData(store);
-            } catch (_) {}
+                const pushFn = window.pushReturnApprovalToCloud || (typeof pushReturnApprovalToCloud === 'function' ? pushReturnApprovalToCloud : null);
+                if (pushFn) {
+                    cloudSaved = await pushFn(item, patch);
+                }
+            } catch (err) {
+                console.warn('Return cloud push error:', err);
+            }
 
             try {
                 if (typeof window.syncItemToStoreShipments === 'function') {
@@ -7975,20 +7986,23 @@ window.pushReturnApprovalToCloud = pushReturnApprovalToCloud;
             } catch (_) {}
 
             try {
-                const cloudSaved = await pushReturnApprovalToCloud(item, patch);
-                if (!cloudSaved && typeof showNotification === 'function') {
-                    showNotification('تم الاعتماد محلياً لكن فشل الحفظ السحابي على السيرفر', 'warning');
-                }
-            } catch (err) {
-                console.warn('Return cloud push error:', err);
+                if (typeof window.saveDataSafe === 'function') window.saveDataSafe();
+                else if (typeof window.saveData === 'function') window.saveData(store);
+            } catch (_) {}
+
+            if (!cloudSaved && typeof showNotification === 'function') {
+                showNotification('تم الاعتماد محلياً لكن فشل الحفظ السحابي على السيرفر', 'warning');
+            } else if (cloudSaved && typeof window.renderWarehouseSection === 'function') {
+                try { window.renderWarehouseSection(); } catch (_) {}
             }
         }
 
         return res;
     };
-    window.approveWarehouseReturn.__safePush = true;
-})();
 
+    wrappedApprove.__safePush = true;
+    window.approveWarehouseReturn = wrappedApprove;
+})();
 // ==========================================
 // دالة موحدة لاعتماد استلام المرتجع في المخزن + حفظ سحابي
 // ==========================================
