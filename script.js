@@ -2364,8 +2364,6 @@ function getRatesForLocation(city, region) {
 
 if (typeof loadRatesSmartly === 'function') window.loadRatesSmartly = loadRatesSmartly;
 window.getRatesForLocation = getRatesForLocation;
-if (typeof deleteRateByIndex === 'function') window.deleteRateByIndex = deleteRateByIndex;
-if (typeof deleteCourierRateByIndex === 'function') window.deleteCourierRateByIndex = deleteCourierRateByIndex;
 
 // ==========================================
 // 4. دوال عرض الجداول (موحّدة وتقرأ من appData مباشرة أو عبر loadRatesSmartly)
@@ -2804,7 +2802,7 @@ function getMerchantWarehouseReturns(store, merchantRef) {
             .map(normalizeReturnMerchantKey)
     );
 
-    return shipments.filter(s => {
+    const list = shipments.filter(s => {
         if (!s || s.isDeleted || s.assignedToMerchant) return false;
 
         const sId = normalizeReturnMerchantKey(
@@ -2828,6 +2826,42 @@ function getMerchantWarehouseReturns(store, merchantRef) {
         const isInWarehouse = Boolean(s.warehouseApproved) || st === 'في المخزن' || s.warehouseStatus === 'approved';
         return isReturnStatus && isInWarehouse;
     });
+
+    const targetMerchant = typeof merchantRef === 'object' ? merchantRef?.name : merchantRef;
+    const norm = (v) =>
+        typeof _retNormAr === 'function'
+            ? _retNormAr(v)
+            : String(v || '').trim().toLowerCase();
+
+    const matchMerchant = (s) => {
+        if (!targetMerchant) return true;
+        if (typeof _matchesMerchantLoose === 'function') {
+            return _matchesMerchantLoose(s, targetMerchant);
+        }
+        const mName = typeof s?.merchant === 'object' ? s?.merchant?.name : s?.merchant;
+        return norm(mName) === norm(targetMerchant);
+    };
+
+    const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+    const seen = new Set(list.map(keyOf).filter(Boolean));
+
+    shipments.forEach((s) => {
+        if (!s || s.isDeleted || s.assignedToMerchant) return;
+        if (!matchMerchant(s)) return;
+        const k = keyOf(s);
+        if (!k || seen.has(k)) return;
+
+        const isApprovedReturn =
+            s.warehouseApproved === true ||
+            String(s.warehouseReturnStatus || '').trim() === 'approved';
+
+        if (isApprovedReturn) {
+            seen.add(k);
+            list.push(s);
+        }
+    });
+
+    return list;
 }
 
 function _merchantTabEsc(v) {
@@ -3121,45 +3155,6 @@ function ensureMerchantProfileReturnsTab() {
     ordersContainer.appendChild(ordersWrapper);
     ordersContainer.appendChild(returnsWrapper);
 }
-
-function updateReturnFinancialSummary() {
-    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
-    const returnsList = (typeof getMerchantWarehouseReturns === 'function')
-        ? getMerchantWarehouseReturns(store, merchantRef)
-        : [];
-    const selected = returnsList.filter(s => selectedReturnShipmentIds.has(String(s.id ?? s._id ?? s.waybill ?? '')));
-
-    const totalCod = selected.reduce((sum, s) => sum + (parseFloat(s.amount ?? s.cod ?? s.cost) || 0), 0);
-    const totalShip = selected.reduce((sum, s) => sum + (parseFloat(s.mShip ?? s.shippingFee) || 50), 0);
-
-    const summaryEl = document.getElementById('returnFinancialSummary');
-    if (summaryEl) {
-        summaryEl.innerText = `أنت حددت ${selected.length} شحنات - هيتخصم ${totalCod} COD + ${totalShip} شحن = ${totalCod + totalShip} من محفظة التاجر`;
-    }
-}
-window.updateReturnFinancialSummary = updateReturnFinancialSummary;
-
-function handleReturnCheckboxChange(checkboxEl, sid) {
-    const key = String(sid || '');
-    if (!key) return;
-    if (checkboxEl?.checked) selectedReturnShipmentIds.add(key);
-    else selectedReturnShipmentIds.delete(key);
-    updateReturnFinancialSummary();
-}
-window.handleReturnCheckboxChange = handleReturnCheckboxChange;
-
-function toggleAllReturnCheckboxes(checked) {
-    selectedReturnShipmentIds.clear();
-    const tbody = document.getElementById('merchantReturnsTableBody');
-    if (!tbody) return;
-    tbody.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.checked = Boolean(checked);
-        if (checked && cb.value) selectedReturnShipmentIds.add(String(cb.value));
-    });
-    updateReturnFinancialSummary();
-}
-window.toggleAllReturnCheckboxes = toggleAllReturnCheckboxes;
 
 function renderMerchantReturnsTab() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
@@ -3639,95 +3634,6 @@ function downloadExcelFile() {
 }
 window.downloadExcelFile = downloadExcelFile;
 
-// ==========================================
-// لوحة التوزيع اللوجستي وشحن المناديب (مظبوط)
-// ==========================================
-function renderLogisticDistributionTable() {
-    const tableBody = document.getElementById('logistic-distribution-table-body')
-        || document.getElementById('logisticDistributionTableBody');
-    if (!tableBody) return;
-
-    const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
-    const allShipments = Array.isArray(store.shipments) ? store.shipments : [];
-
-    // 1. التوزيع = بس الشحنات اللي لسه متوزعتش، مش المرتجع ولا الملغي ولا اللي مع المندوب
-    const activeShipments = allShipments.filter(s => {
-        if (!s || s.isDeleted) return false;
-        const st = String(s.status || '').trim();
-        if (st === 'مرتجع' || st === 'رفض الاستلام' || st === 'ملغي' || st === 'تم التسليم' || st === 'تم الاعتماد') return false;
-        if (st === 'مع المندوب' || st === 'with-courier' || st === 'جاري التوصيل') return false;
-        if (s.courierAssigned || s.courier || s.deliveryAgent) return false;
-        return true;
-    });
-
-    if (activeShipments.length === 0) {
-        tableBody.innerHTML = '<tr><td colspan="9" class="text-center py-8">لا توجد شحنات متاحة في المخزون للتوزيع اللوجستي حالياً</td></tr>';
-        const c = document.getElementById('statTotalCount');
-        const a = document.getElementById('statTotalAmount');
-        if (c) c.innerText = '0';
-        if (a) a.innerText = '0 ج.م';
-        if (typeof updateSelectionStats === 'function') updateSelectionStats();
-        return;
-    }
-
-    const totalAmt = activeShipments.reduce((sum, s) => sum + (parseFloat(s.amount || s.cod || s.cost || s.total) || 0), 0);
-    const c2 = document.getElementById('statTotalCount');
-    const a2 = document.getElementById('statTotalAmount');
-    if (c2) c2.innerText = activeShipments.length;
-    if (a2) a2.innerText = totalAmt.toLocaleString() + ' ج.م';
-
-    const couriersList = Array.isArray(store.couriers) ? store.couriers : [];
-    const courierSelect = document.getElementById('bulkCourierSelect');
-    if (courierSelect) {
-        courierSelect.innerHTML = `<option value="">اختر المندوب للتحويل الجماعي...</option>` +
-            couriersList.map(c => `<option value="${c.name}">${c.name} (${c.phone || ''})</option>`).join('');
-    }
-
-    tableBody.innerHTML = activeShipments.map(s => {
-        const sid = s.id || s._id || s.waybill;
-        const waybill = s.waybill || s.code || s.id || s._id || '-';
-        const addedTime = s.addedAt ? new Date(s.addedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : (s.date || 'اليوم');
-        const addedByWho = s.addedBy || 'التاجر / الإدارة';
-        const detailedAddr = s.address || s.detailedAddress || s.newDetailedAddress || '-';
-        const notesVal = s.notes || s.note || s.remarks || '-';
-        const mShipVal = s.mShip ?? s.shippingFee ?? s.shippingCost ?? s.merchantShipping ?? s.shipCost ?? 50;
-        const amountVal = s.amount || s.cod || s.cost || s.total || 0;
-        return `
-      <tr class="border-b border-slate-100 hover:bg-slate-50 transition text-xs">
-        <td class="p-3 text-center"><input type="checkbox" class="shipment-row-checkbox" value="${sid}" onclick="if(typeof updateSelectionStats==='function')updateSelectionStats()"></td>
-        <td class="p-3 font-mono font-bold text-slate-800">
-          ${waybill}
-          <br><span class="text-[10px] text-slate-400">إضافة: ${addedTime}</span>
-          <br><span class="text-[10px] text-indigo-600 font-semibold">بواسطة: ${addedByWho}</span>
-        </td>
-        <td class="p-3 font-bold text-slate-700">${s.merchant?.name || s.merchant || s.store || '-'}</td>
-        <td class="p-3">
-          <div class="font-bold text-slate-900">${s.customer || s.customerName || s.recipientName || '-'} (${s.phone || '-'})</div>
-          <div class="text-[11px] text-slate-500">${s.city || s.governorate || '-'} - ${s.region || '-'}</div>
-          <div class="text-[11px] text-slate-700 font-semibold">${detailedAddr}</div>
-        </td>
-        <td class="p-3 font-black text-emerald-600">${amountVal} ج.م</td>
-        <td class="p-3 font-bold text-slate-700">${mShipVal} ج.م</td>
-        <td class="p-3 max-w-[160px]"><div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">${notesVal}</div></td>
-        <td class="p-3">
-          <select id="courier-assign-${sid}" class="bg-slate-50 border border-slate-300 rounded-lg text-xs p-1.5 font-bold text-slate-700 w-full">
-            <option value="">اختر مندوب...</option>
-            ${couriersList.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
-          </select>
-        </td>
-        <td class="p-3 text-center">
-          <button type="button" onclick="if(typeof transferSingleShipment==='function')transferSingleShipment('${sid}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold text-[11px] transition">
-            إسناد
-          </button>
-        </td>
-      </tr>
-    `;
-    }).join('');
-
-    if (typeof updateSelectionStats === 'function') updateSelectionStats();
-}
-window.renderLogisticDistributionTable = renderLogisticDistributionTable;
-
 window.toggleSelectAllShipments = function (masterCheckbox) {
     const checkboxes = document.querySelectorAll('#logisticDistributionTableBody input[type="checkbox"], #logistic-distribution-table-body input[type="checkbox"]');
     checkboxes.forEach(cb => {
@@ -3953,6 +3859,7 @@ async function bulkTransferToCourier() {
     window.appData = store;
 
     let count = 0;
+    const transferredIds = [];
     const apiBase = getResolvedApiBase();
     const shipmentsEndpoint = apiBase.endsWith('/api') ? `${apiBase}/shipments` : `${apiBase}/api/shipments`;
     const token = localStorage.getItem('token') || localStorage.getItem('authToken') || '';
@@ -3969,33 +3876,10 @@ async function bulkTransferToCourier() {
         );
 
         if (shipment) {
-            shipment.courierAssigned = courierName;
-            shipment.courier = courierName;
-            shipment.deliveryAgent = courierName;
-            shipment.status = 'مع المندوب';
-            shipment.assignedAt = new Date().toISOString();
-            shipment.lastModifiedBy = actor;
-            shipment.lastModifiedAt = new Date().toISOString();
-
-            if (typeof appendShipmentLifecycleEvent === 'function') {
-                appendShipmentLifecycleEvent(shipment, 'bulk_assigned_to_courier', actor, { courier: courierName });
-            }
-
-            const currentId = String(shipment.id || shipment._id || shipment.waybill || sId).trim();
-            if (currentId) {
-                if (!Array.isArray(window.transferredShipmentsCache)) window.transferredShipmentsCache = [];
-                if (!window.transferredShipmentsCache.includes(currentId)) {
-                    window.transferredShipmentsCache.push(currentId);
-                    try { localStorage.setItem('safira_transferred_cache', JSON.stringify(window.transferredShipmentsCache)); } catch (e) {}
-                }
-            }
-
-            count++;
-
             try {
                 const headers = { 'Content-Type': 'application/json' };
                 if (token) headers.Authorization = `Bearer ${token}`;
-                await fetch(shipmentsEndpoint, {
+                const res = await fetch(shipmentsEndpoint, {
                     method: 'PUT',
                     headers,
                     body: JSON.stringify({
@@ -4008,27 +3892,64 @@ async function bulkTransferToCourier() {
                         status: 'مع المندوب'
                     })
                 });
+                if (!res.ok) {
+                    console.error("Cloud sync failed:", res.status);
+                    continue;
+                }
+
+                shipment.courierAssigned = courierName;
+                shipment.courier = courierName;
+                shipment.deliveryAgent = courierName;
+                shipment.status = 'مع المندوب';
+                shipment.assignedAt = new Date().toISOString();
+                shipment.lastModifiedBy = actor;
+                shipment.lastModifiedAt = new Date().toISOString();
+
+                if (typeof appendShipmentLifecycleEvent === 'function') {
+                    appendShipmentLifecycleEvent(shipment, 'bulk_assigned_to_courier', actor, { courier: courierName });
+                }
+
+                const currentId = String(shipment.id || shipment._id || shipment.waybill || sId).trim();
+                if (currentId) {
+                    transferredIds.push(currentId);
+                    if (!Array.isArray(window.transferredShipmentsCache)) window.transferredShipmentsCache = [];
+                    if (!window.transferredShipmentsCache.includes(currentId)) {
+                        window.transferredShipmentsCache.push(currentId);
+                        try { localStorage.setItem('safira_transferred_cache', JSON.stringify(window.transferredShipmentsCache)); } catch (e) {}
+                    }
+                }
+
+                count++;
             } catch (e) {
                 console.error("Cloud sync auth error:", e);
             }
         }
     }
 
-    const transferredIds = Array.from(checkboxes).map(cb => String(cb.value).trim());
     store.shipments = store.shipments.filter(s => {
         if (!s) return false;
         const sId = String(s.id || s._id || s.waybill || '').trim();
         return !transferredIds.includes(sId);
     });
 
-    if (typeof saveData === 'function') {
-        saveData(store);
-    } else {
-        try { localStorage.setItem('safira_app_data', JSON.stringify(store)); } catch (e) {}
+    let savedLocal = false;
+    try {
+        if (typeof saveData === 'function') {
+            savedLocal = Boolean(await saveData(store));
+        } else {
+            localStorage.setItem('safira_app_data', JSON.stringify(store));
+            savedLocal = true;
+        }
+    } catch (e) {
+        console.error("Local save error:", e);
     }
 
     if (typeof showNotification === 'function') {
-        showNotification(`تم إسناد وتحويل ${count} شحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+        if (count === checkboxes.length && savedLocal) {
+            showNotification(`تم إسناد وتحويل ${count} شحنة إلى المندوب ${courierName} بنجاح 🚀`, "success");
+        } else {
+            showNotification(`تم رفع ${count} من ${checkboxes.length} شحنة؛ راجع الحفظ المحلي والسحابي`, "warning");
+        }
     }
 
     if (typeof refreshDistributionAndWarehouseUI === 'function') {
@@ -4319,8 +4240,10 @@ async function saveData(data) {
     }
 
     window.appData = payload;
+    let localSaved = false;
     try {
         localStorage.setItem("app_shipping_data", JSON.stringify(payload));
+        localSaved = true;
     } catch (e) {}
 
     const apiBase = String(window.API_URL || window.API_BASE_URL || "https://safira-logistic.vercel.app/api").replace(/\/+$/, '');
@@ -4349,28 +4272,39 @@ async function saveData(data) {
             })
         });
     } catch (e) {}
+
+    return localSaved;
 }
 window.saveData = saveData;
 
 // التحكم في تحديد الشحنات
 function handleReturnCheckboxChange(checkbox, shipmentId) {
     if (!checkbox) return;
+    const key = String(shipmentId ?? '').trim();
+    if (!key) return;
     if (checkbox.checked) {
-        selectedReturnShipmentIds.add(String(shipmentId));
+        selectedReturnShipmentIds.add(key);
     } else {
-        selectedReturnShipmentIds.delete(String(shipmentId));
+        selectedReturnShipmentIds.delete(key);
     }
     updateReturnFinancialSummary();
 }
 window.handleReturnCheckboxChange = handleReturnCheckboxChange;
 
 function toggleAllReturnCheckboxes(selectStatus) {
-    const checkboxes = document.querySelectorAll('#merchantReturnsTableBody input[type="checkbox"]');
+    const tbody = document.getElementById('merchantReturnsTableBody');
+    if (!tbody) return;
+
+    const checkboxes = Array.from(tbody.querySelectorAll('input[type="checkbox"]'))
+        .filter(cb => !cb.disabled && cb.offsetParent !== null);
+
     checkboxes.forEach(cb => {
+        const sId = String(cb.value ?? '').trim();
+        if (!sId) return;
+
+        selectedReturnShipmentIds.delete(sId);
         cb.checked = Boolean(selectStatus);
-        const sId = cb.value;
-        if (selectStatus) selectedReturnShipmentIds.add(String(sId));
-        else selectedReturnShipmentIds.delete(String(sId));
+        if (selectStatus) selectedReturnShipmentIds.add(sId);
     });
     updateReturnFinancialSummary();
 }
@@ -4383,19 +4317,24 @@ function updateReturnFinancialSummary() {
 
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     const shipmentsList = Array.isArray(store.shipments) ? store.shipments : [];
+    const merchantRef = activeReturnMerchant || window.currentSelectedMerchantId;
+    const returnsList = merchantRef && typeof getMerchantWarehouseReturns === 'function'
+        ? getMerchantWarehouseReturns(store, merchantRef)
+        : shipmentsList;
 
     let totalCOD = 0;
     let totalShipping = 0;
-    const count = selectedReturnShipmentIds.size;
+    const selected = returnsList.filter(s => {
+        const key = String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+        return key && selectedReturnShipmentIds.has(key);
+    });
+    const count = selected.length;
 
-    selectedReturnShipmentIds.forEach(id => {
-        const s = shipmentsList.find(x => x && String(x.id || x._id || x.waybill) === String(id));
-        if (s) {
-            const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.amount ?? s.cod, 0) : (Number(s.amount || s.cod || 0) || 0);
-            const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.mShip ?? s.shippingFee, 50) : (Number(s.mShip || s.shippingFee || 50) || 0);
-            totalCOD += codVal;
-            totalShipping += shipVal;
-        }
+    selected.forEach(s => {
+        const codVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.amount ?? s.cod, 0) : (Number(s.amount || s.cod || 0) || 0);
+        const shipVal = typeof parseNumericAmount === 'function' ? parseNumericAmount(s.mShip ?? s.shippingFee, 50) : (Number(s.mShip || s.shippingFee || 50) || 0);
+        totalCOD += codVal;
+        totalShipping += shipVal;
     });
 
     const totalDeduction = totalCOD + totalShipping;
@@ -4767,18 +4706,22 @@ function syncItemToStoreShipments(targetCode, patch) {
     }
 }
 
-function saveWarehouseReturnsChanges() {
+async function saveWarehouseReturnsChanges() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
     try {
         if (typeof saveData === 'function') {
-            saveData(store);
+            return Boolean(await saveData(store));
         } else if (typeof saveAppData === 'function') {
-            saveAppData(store);
+            await saveAppData(store);
         } else if (typeof syncToCloud === 'function') {
-            syncToCloud('shipments', store.shipments);
+            await syncToCloud('shipments', store.shipments);
+        } else {
+            return false;
         }
+        return true;
     } catch (err) {
         console.error('Error saving warehouse returns changes:', err);
+        return false;
     }
 }
 
@@ -5047,10 +4990,6 @@ function refreshDistributionAndWarehouseUI() {
 }
 window.refreshDistributionAndWarehouseUI = refreshDistributionAndWarehouseUI;
 
-if (typeof bulkTransferToCourier === 'function') {
-    window.bulkTransferToCourier = bulkTransferToCourier;
-}
-
 // ==========================================
 // دالة جدول التوزيع والمخزن (مظبوطة 9 خانات)
 // ==========================================
@@ -5136,6 +5075,23 @@ function getStatusRuleMeta(statusName, store) {
 
 function getEligibleDistributionShipments(allShipments, mode = 'distribution') {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    const isReturnInApprovalOrHandoverFlow = (s) => {
+        if (!s || s.isDeleted) return false;
+        const st = String(s.status || '').trim();
+        const whSt = String(s.warehouseReturnStatus || '').trim();
+        const text = [s.statusReason, s.returnReason, s.notes, s.note].join(' ');
+        const isRet =
+            (typeof isReturnStatus === 'function' && isReturnStatus(s)) ||
+            /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+
+        return Boolean(
+            s.warehouseApproved === true ||
+            whSt === 'approved' ||
+            whSt === 'pending' ||
+            whSt === 'pending_admin_approval' ||
+            (isRet && st === 'في المخزن')
+        );
+    };
     const blockedCommon = new Set([
         'مرتجع',
         'رفض الاستلام',
@@ -5148,6 +5104,7 @@ function getEligibleDistributionShipments(allShipments, mode = 'distribution') {
 
     return (Array.isArray(allShipments) ? allShipments : []).filter(s => {
         if (!s || s.isDeleted) return false;
+        if (isReturnInApprovalOrHandoverFlow(s)) return false;
 
         const st = String(s.status || '').trim();
         const rule = getStatusRuleMeta(st, store);
@@ -6645,12 +6602,17 @@ function resolveReturnActorName() {
     return 'الإدارة';
 }
 
-function saveDataSafe() {
+async function saveDataSafe() {
     const store = getReturnsStore();
-    if (typeof saveData === 'function') return saveData(store);
-    if (typeof save === 'function') return save(store);
-    if (typeof persist === 'function') return persist(store);
-    try { localStorage.setItem('appData', JSON.stringify(store)); } catch (e) {}
+    if (typeof saveData === 'function') return await saveData(store);
+    if (typeof save === 'function') return await save(store);
+    if (typeof persist === 'function') return await persist(store);
+    try {
+        localStorage.setItem('appData', JSON.stringify(store));
+        return true;
+    } catch (e) {
+        return false;
+    }
 }
 window.saveDataSafe = saveDataSafe;
 
@@ -6930,6 +6892,60 @@ function openMerchantReturnsCard(merchant) {
 
     // إعادة رسم احتياطية بعد المزامنة السحابية لتفادي أي تصفير متأخر
     setTimeout(renderHosts, 180);
+
+    const approvalStore = typeof getReturnsStore === 'function'
+        ? getReturnsStore()
+        : (window.appData || (typeof appData !== 'undefined' ? appData : {}));
+    const approvalShipments = Array.isArray(approvalStore?.shipments)
+        ? approvalStore.shipments
+        : [];
+    const approvalBody = document.getElementById('mrmBody');
+
+    if (approvalBody) {
+        const blockedKeys = new Set();
+
+        approvalBody.querySelectorAll('tr').forEach((tr) => {
+            const key = String(tr.getAttribute('data-return-key') || tr.children?.[1]?.textContent || '').trim();
+            if (!key) return;
+
+            const shipment = approvalShipments.find(item =>
+                item && !item.isDeleted &&
+                [item.code, item.id, item._id, item.waybill].some(v => String(v ?? '').trim() === key)
+            );
+            if (!shipment) return;
+
+            const isApproved = Boolean(
+                shipment.warehouseApproved ||
+                shipment.warehouseReturnStatus === 'approved'
+            );
+            if (!isApproved) {
+                blockedKeys.add(key);
+                const cb = tr.querySelector('input[type="checkbox"]');
+                if (cb) {
+                    cb.checked = false;
+                    cb.disabled = true;
+                    cb.title = 'يلزم اعتماد استلام المخزن أولاً';
+                }
+                tr.classList.add('opacity-70', 'bg-amber-50/50');
+                const reasonCell = tr.children?.[3];
+                if (reasonCell && !reasonCell.dataset.optOneTagged) {
+                    reasonCell.dataset.optOneTagged = '1';
+                    reasonCell.innerHTML += ' <span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">بانتظار اعتماد المخزن</span>';
+                }
+            }
+        });
+
+        if (typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) {
+            blockedKeys.forEach(k => _selectedReturnIds.delete(k));
+        }
+        if (window._selectedReturnIds instanceof Set) {
+            blockedKeys.forEach(k => window._selectedReturnIds.delete(k));
+        }
+        if (typeof updateReturnSummary === 'function') updateReturnSummary();
+        if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
+            renderReturnsHandoverActionBar('mrmPickerHost', merchant);
+        }
+    }
 }
 
 function closeMerchantReturnsModal() {
@@ -7234,11 +7250,45 @@ function getWarehouseReturnsRawList() {
 
 function getWarehouseReturnsSourceList() {
     const store = window.appData || (typeof appData !== 'undefined' ? appData : {});
+    let list = null;
     if (typeof getWarehouseReturns === 'function') {
         const res = getWarehouseReturns();
-        if (Array.isArray(res)) return res;
+        if (Array.isArray(res)) list = res.slice();
     }
-    return Array.isArray(store.shipments) ? store.shipments : [];
+    if (!Array.isArray(list)) {
+        list = Array.isArray(store.shipments) ? store.shipments.slice() : [];
+    }
+
+    const warehouseStore = typeof getWarehouseStore === 'function' ? getWarehouseStore() : store;
+    const shipments = Array.isArray(warehouseStore?.shipments) ? warehouseStore.shipments : [];
+    const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
+    const seen = new Set(list.map(keyOf).filter(Boolean));
+
+    shipments.forEach((s) => {
+        if (!s || s.isDeleted || s.assignedToMerchant) return;
+        const k = keyOf(s);
+        if (!k || seen.has(k)) return;
+
+        const text = [s.status, s.statusReason, s.returnReason, s.notes, s.note].join(' ');
+        const isRet =
+            (typeof isReturnStatus === 'function' && isReturnStatus(s)) ||
+            /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+        const whStatus = String(s.warehouseReturnStatus || '').trim();
+        const inWarehouseFlow = Boolean(
+            s.warehouseApproved ||
+            s.warehouseReceived ||
+            s.returnAssignedToWarehouse ||
+            ['approved', 'pending', 'pending_admin_approval'].includes(whStatus) ||
+            String(s.status || '').trim() === 'في المخزن'
+        );
+
+        if (isRet && inWarehouseFlow) {
+            seen.add(k);
+            list.push(s);
+        }
+    });
+
+    return list;
 }
 
 
@@ -8084,6 +8134,8 @@ window.approveWarehouseReturn = async function (codeOrId) {
 
     const patch = {
         warehouseApproved: true,
+        warehouseReceived: true,
+        returnAssignedToWarehouse: true,
         warehouseReturnStatus: 'approved',
         warehouseApprovedAt: nowIso,
         warehouseReceivedAt: nowIso,
@@ -8103,42 +8155,25 @@ window.approveWarehouseReturn = async function (codeOrId) {
     }
 
     let savedLocal = false;
-    if (typeof saveWarehouseReturnsChanges === 'function') {
-        await saveWarehouseReturnsChanges();
-        savedLocal = true;
-    } else if (typeof saveDataSafe === 'function') {
-        saveDataSafe();
-        savedLocal = true;
-    } else if (typeof saveData === 'function') {
-        saveData(store);
-        savedLocal = true;
+    try {
+        if (typeof saveWarehouseReturnsChanges === 'function') {
+            savedLocal = Boolean(await saveWarehouseReturnsChanges());
+        } else if (typeof saveDataSafe === 'function') {
+            savedLocal = Boolean(await saveDataSafe());
+        } else if (typeof saveData === 'function') {
+            savedLocal = Boolean(await saveData(store));
+        }
+    } catch (err) {
+        console.warn('Warehouse return local save warning:', err);
     }
 
-    // دفع التحديث للسحابة باستخدام الدوال الفعلية المتاحة في المشروع
-    const realPushers = [
-        { name: 'saveWarehouseReturnsChanges', fn: window.saveWarehouseReturnsChanges, arg: item },
-        { name: 'runLockedCloudSync', fn: window.runLockedCloudSync, arg: 'warehouse_return_approved' }
-    ].filter((entry) => typeof entry.fn === 'function');
-
-  let pushed = savedLocal;
-    for (const entry of realPushers) {
-        try {
-            if (entry.name === 'saveWarehouseReturnsChanges') {
-                if (!savedLocal) {
-                    await entry.fn();
-                    pushed = true;
-                }
-                continue;
-            }
-            if (entry.name === 'runLockedCloudSync') {
-                // لا تستدعِ runLockedCloudSync بتمرير string لأنها تتوقع fetcher function
-                continue;
-            }
-            await entry.fn(entry.arg);
-            pushed = true;
-        } catch (err) {
-            console.warn('Warehouse return sync warning:', err);
+    let cloudSaved = false;
+    try {
+        if (typeof pushReturnApprovalToCloud === 'function') {
+            cloudSaved = Boolean(await pushReturnApprovalToCloud(item, patch));
         }
+    } catch (err) {
+        console.warn('Warehouse return cloud push warning:', err);
     }
 
     if (typeof refreshWarehouseReturnsUiAfterChange === 'function') {
@@ -8148,12 +8183,28 @@ window.approveWarehouseReturn = async function (codeOrId) {
         if (typeof renderWarehouseReturnsTable === 'function') renderWarehouseReturnsTable();
     }
 
+    if (cloudSaved && typeof renderWarehouseSection === 'function') {
+        try {
+            renderWarehouseSection();
+        } catch (_) {}
+    }
+
     if (typeof showNotification === 'function') {
-        if (pushed) {
+        if (savedLocal && cloudSaved) {
             showNotification('تم اعتماد المرتجع ' + targetKey + ' وحفظه بنجاح', 'success');
+        } else if (savedLocal) {
+            showNotification(
+                'تم الاعتماد محلياً لكن فشل الحفظ السحابي على السيرفر',
+                'warning'
+            );
+        } else if (cloudSaved) {
+            showNotification(
+                'تم الاعتماد سحابياً لكن فشل الحفظ المحلي',
+                'warning'
+            );
         } else {
             showNotification(
-                'تم اعتماد المرتجع ' + targetKey + ' محلياً؛ تأكد من ربط المزامنة السحابية حتى لا يُستبدل',
+                'فشل حفظ اعتماد المرتجع ' + targetKey + ' محلياً وسحابياً',
                 'warning'
             );
         }
@@ -10472,22 +10523,6 @@ function showLoadingScreen(isLoading) {
 }
 window.showLoadingScreen = showLoadingScreen;
 
-(() => {
-    if (window.__safiraSingleClickGuardInstalled) return;
-    window.__safiraSingleClickGuardInstalled = true;
-
-    const busyElements = new WeakSet();
-    const lastClickByKey = new Map();
-    const DEFAULT_COOLDOWN_MS = 800;
-
-    function getActionTarget(eventTarget) {
-        if (!eventTarget || typeof eventTarget.closest !== 'function') return null;
-        return eventTarget.closest(
-            'button, [role="button"], a[onclick], [data-single-click], [onclick]'
-        );
-    }
-})();
-
  function escapeRuleHtml(val) {
     return String(val ?? '')
         .replace(/&/g, '&amp;')
@@ -11250,30 +11285,6 @@ window.loadSavedStatusRules = loadSavedStatusRules;
     window.scheduleGlobalUIUpdate = scheduleGlobalUIUpdate;
     window.executeGlobalUIUpdate = executeGlobalUIUpdate;
 
-    if (typeof window.refreshDistributionAndWarehouseUI === "function" && !window.refreshDistributionAndWarehouseUI.__globalWrapped) {
-        const origRefresh = window.refreshDistributionAndWarehouseUI;
-        const wrappedRefresh = function (...args) {
-            const res = origRefresh.apply(this, args);
-            scheduleGlobalUIUpdate(40);
-            return res;
-        };
-        wrappedRefresh.__globalWrapped = true;
-        wrappedRefresh.__isGlobalSyncWrapper = true;
-        window.refreshDistributionAndWarehouseUI = wrappedRefresh;
-    }
-
-    if (typeof window.switchTab === "function" && !window.switchTab.__globalWrapped) {
-        const origSwitchTab = window.switchTab;
-        const wrappedSwitchTab = function (...args) {
-            const result = origSwitchTab.apply(this, args);
-            scheduleGlobalUIUpdate(40);
-            return result;
-        };
-        wrappedSwitchTab.__globalWrapped = true;
-        wrappedSwitchTab.__isGlobalSyncWrapper = true;
-        window.switchTab = wrappedSwitchTab;
-    }
-
     if (!console.log.__globalSyncWrapped) {
         const origConsoleLog = console.log;
         const wrappedConsoleLog = function (...args) {
@@ -11298,324 +11309,36 @@ window.loadSavedStatusRules = loadSavedStatusRules;
 })();
 
 // ==========================================
-// تطبيق الخيار الأول: مصدر مخزن منضبط + إشارة بانتظار الاعتماد
-// ==========================================
-
-(function applyWarehouseReturnsOptionOne() {
-    if (typeof window.getWarehouseReturnsSourceList === 'function' && !window.getWarehouseReturnsSourceList.__optOnePatched) {
-        const origSourceList = window.getWarehouseReturnsSourceList;
-
-        window.getWarehouseReturnsSourceList = function (...args) {
-            const base = origSourceList.apply(this, args);
-            const list = Array.isArray(base) ? base.slice() : [];
-            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
-            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
-
-            const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
-            const seen = new Set(list.map(keyOf).filter(Boolean));
-
-            shipments.forEach((s) => {
-                if (!s || s.isDeleted || s.assignedToMerchant) return;
-                const k = keyOf(s);
-                if (!k || seen.has(k)) return;
-
-                const text = [s.status, s.statusReason, s.returnReason, s.notes, s.note].join(' ');
-                const isRet = (typeof isReturnStatus === 'function' && isReturnStatus(s)) || /مرتجع|رفض|ملغي|مؤجل/i.test(text);
-                const whStatus = String(s.warehouseReturnStatus || '').trim();
-                const inWarehouseFlow = Boolean(
-                    s.warehouseApproved ||
-                    s.warehouseReceived ||
-                    s.returnAssignedToWarehouse ||
-                    ['approved', 'pending', 'pending_admin_approval'].includes(whStatus) ||
-                    String(s.status || '').trim() === 'في المخزن'
-                );
-
-                if (isRet && inWarehouseFlow) {
-                    seen.add(k);
-                    list.push(s);
-                }
-            });
-
-            return list;
-        };
-        window.getWarehouseReturnsSourceList.__optOnePatched = true;
-    }
-
-    // ربط التحديد والإسناد في الكارت بالمعتمد/المستلم فقط ومنع إسناد غير المعتمد
-    if (typeof window.openMerchantReturnsCard === 'function' && !window.openMerchantReturnsCard.__optOneGuard) {
-        const origOpen = window.openMerchantReturnsCard;
-
-        window.openMerchantReturnsCard = function (merchant, ...rest) {
-            const res = origOpen.apply(this, [merchant, ...rest]);
-
-            const store = typeof getReturnsStore === 'function' ? getReturnsStore() : window.appData;
-            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
-            const bodyEl = document.getElementById('mrmBody');
-
-            if (bodyEl) {
-                const blockedKeys = new Set();
-
-                bodyEl.querySelectorAll('tr').forEach((tr) => {
-                    const key = String(tr.getAttribute('data-return-key') || tr.children?.[1]?.textContent || '').trim();
-                    if (!key) return;
-
-                    const s = shipments.find(item =>
-                        item && !item.isDeleted &&
-                        [item.code, item.id, item._id, item.waybill].some(v => String(v ?? '').trim() === key)
-                    );
-                    if (!s) return;
-
-                    const isApproved = Boolean(s.warehouseApproved || s.warehouseReturnStatus === 'approved');
-                    if (!isApproved) {
-                        blockedKeys.add(key);
-                        const cb = tr.querySelector('input[type="checkbox"]');
-                        if (cb) {
-                            cb.checked = false;
-                            cb.disabled = true;
-                            cb.title = 'يلزم اعتماد استلام المخزن أولاً';
-                        }
-                        tr.classList.add('opacity-70', 'bg-amber-50/50');
-                        const reasonCell = tr.children?.[3];
-                        if (reasonCell && !reasonCell.dataset.optOneTagged) {
-                            reasonCell.dataset.optOneTagged = '1';
-                            reasonCell.innerHTML += ' <span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">بانتظار اعتماد المخزن</span>';
-                        }
-                    }
-                });
-
-                if (typeof _selectedReturnIds !== 'undefined' && _selectedReturnIds instanceof Set) {
-                    blockedKeys.forEach(k => _selectedReturnIds.delete(k));
-                }
-                if (window._selectedReturnIds instanceof Set) {
-                    blockedKeys.forEach(k => window._selectedReturnIds.delete(k));
-                }
-                if (typeof updateReturnSummary === 'function') updateReturnSummary();
-                if (typeof renderReturnsHandoverActionBar === 'function' && document.getElementById('mrmPickerHost')) {
-                    renderReturnsHandoverActionBar('mrmPickerHost', merchant);
-                }
-            }
-
-            return res;
-        };
-        window.openMerchantReturnsCard.__optOneGuard = true;
-    }
-})();
-
-// ==========================================
 // فصل دورة المرتجعات عن التوزيع + ضمان ظهور المعتمد في كارت التاجر
 // ==========================================
 (function fixReturnsAndLogisticsSeparation() {
-    const isReturnInApprovalOrHandoverFlow = (s) => {
-        if (!s || s.isDeleted) return false;
-        const st = String(s.status || '').trim();
-        const whSt = String(s.warehouseReturnStatus || '').trim();
-        const text = [s.statusReason, s.returnReason, s.notes, s.note].join(' ');
-        const isRet =
-            (typeof isReturnStatus === 'function' && isReturnStatus(s)) ||
-            /مرتجع|رفض|ملغي|مؤجل/i.test(text);
+    if (window.__distributionTailUiGuard) return;
+    window.__distributionTailUiGuard = true;
 
-        return Boolean(
-            s.warehouseApproved === true ||
-            whSt === 'approved' ||
-            whSt === 'pending' ||
-            whSt === 'pending_admin_approval' ||
-            (isRet && st === 'في المخزن')
-        );
+    const wrapTailUiFunction = (name, afterCall) => {
+        const original = window[name];
+        if (typeof original !== 'function') return;
+
+        const wrapped = function (...args) {
+            const result = original.apply(this, args);
+            if (typeof window.scheduleGlobalUIUpdate === 'function') {
+                window.scheduleGlobalUIUpdate(40);
+            }
+            if (typeof afterCall === 'function') afterCall();
+            return result;
+        };
+
+        window[name] = wrapped;
     };
 
-    // 1) استبعاد المرتجعات المعتمدة/قيد الاعتماد من قائمة أهلية التوزيع
-    if (typeof window.getEligibleDistributionShipments === 'function' && !window.getEligibleDistributionShipments.__retExcl) {
-        const origEligible = window.getEligibleDistributionShipments;
-        window.getEligibleDistributionShipments = function (...args) {
-            const list = origEligible.apply(this, args);
-            return Array.isArray(list)
-                ? list.filter((s) => !isReturnInApprovalOrHandoverFlow(s))
-                : list;
-        };
-        window.getEligibleDistributionShipments.__retExcl = true;
-    }
-
-    // 2) تغليف جدول التوزيع اللوجستي لمنع تسريب المرتجعات إليه
-    if (typeof window.renderLogisticDistributionTable === 'function' && !window.renderLogisticDistributionTable.__retExcl) {
-        const origRenderDist = window.renderLogisticDistributionTable;
-        window.renderLogisticDistributionTable = function (...args) {
-            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
-            const shipments = Array.isArray(store?.shipments) ? store.shipments : null;
-            const backup = shipments ? shipments.slice() : null;
-
-            try {
-                if (shipments) {
-                    store.shipments = shipments.filter((s) => !isReturnInApprovalOrHandoverFlow(s));
-                }
-                return origRenderDist.apply(this, args);
-            } finally {
-                if (store && backup) {
-                    const current = Array.isArray(store.shipments) ? store.shipments : [];
-                    const keyOf = (x) => String(x?.code ?? x?.id ?? x?._id ?? x?.waybill ?? '').trim();
-                    const curMap = new Map(current.map((x) => [keyOf(x), x]).filter(([k]) => k));
-                    store.shipments = backup.map((orig) => {
-                        const k = keyOf(orig);
-                        return k && curMap.has(k) ? curMap.get(k) : orig;
-                    });
-                }
-            }
-        };
-        window.renderLogisticDistributionTable.__retExcl = true;
-    }
-
-    // 3) ضمان أن getMerchantWarehouseReturns لا تسقط الشحنة المعتمدة لمجرد warehouseReceived === false
-    if (typeof window.getMerchantWarehouseReturns === 'function' && !window.getMerchantWarehouseReturns.__retIncludeApproved) {
-        const origGetMerchantReturns = window.getMerchantWarehouseReturns;
-        window.getMerchantWarehouseReturns = function (merchant, ...args) {
-            const base = origGetMerchantReturns.apply(this, [merchant, ...args]);
-            const list = Array.isArray(base) ? base.slice() : [];
-            const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
-            const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
-
-            const targetMerchant = typeof merchant === 'object' ? merchant?.name : merchant;
-            const norm = (v) =>
-                typeof _retNormAr === 'function'
-                    ? _retNormAr(v)
-                    : String(v || '').trim().toLowerCase();
-
-            const matchMerchant = (s) => {
-                if (!targetMerchant) return true;
-                if (typeof _matchesMerchantLoose === 'function') {
-                    return _matchesMerchantLoose(s, targetMerchant);
-                }
-                const mName = typeof s?.merchant === 'object' ? s?.merchant?.name : s?.merchant;
-                return norm(mName) === norm(targetMerchant);
-            };
-
-            const keyOf = (s) => String(s?.code ?? s?.id ?? s?._id ?? s?.waybill ?? '').trim();
-            const seen = new Set(list.map(keyOf).filter(Boolean));
-
-            shipments.forEach((s) => {
-                if (!s || s.isDeleted || s.assignedToMerchant) return;
-                if (!matchMerchant(s)) return;
-                const k = keyOf(s);
-                if (!k || seen.has(k)) return;
-
-                const isApprovedReturn =
-                    s.warehouseApproved === true ||
-                    String(s.warehouseReturnStatus || '').trim() === 'approved';
-
-                if (isApprovedReturn) {
-                    seen.add(k);
-                    list.push(s);
-                }
-            });
-
-            return list;
-        };
-        window.getMerchantWarehouseReturns.__retIncludeApproved = true;
-    }
-
-    // 4) إعادة رسم التوزيع والمرتجعات عند التحديث المجمع
-    if (typeof window.refreshDistributionAndWarehouseUI === 'function' && !window.refreshDistributionAndWarehouseUI.__retHooked) {
-        const origRefresh = window.refreshDistributionAndWarehouseUI;
-        window.refreshDistributionAndWarehouseUI = function (...args) {
-            const res = origRefresh.apply(this, args);
-            if (typeof window.renderWarehouseReturnsTable === 'function') {
-                window.renderWarehouseReturnsTable();
-            }
-            return res;
-        };
-        window.refreshDistributionAndWarehouseUI.__retHooked = true;
-    }
-})();
-
-// ==========================================
-// إصلاح نداء المزامنة داخل approveWarehouseReturn + حماية السحابة (نسخة واحدة)
-// ==========================================
-(function fixWarehouseReturnCloudPush() {
-    const currentFn = window.approveWarehouseReturn;
-    if (typeof currentFn !== 'function' || currentFn.__safePush) return;
-    const origApprove = currentFn;
-
-    const wrappedApprove = async function (codeOrId) {
-        const key = String(codeOrId ?? '').trim();
-        const res = await origApprove.apply(this, arguments);
-
-        const store = typeof getWarehouseStore === 'function' ? getWarehouseStore() : window.appData;
-        const shipments = Array.isArray(store?.shipments) ? store.shipments : [];
-        const item = shipments.find(
-            (s) =>
-                s &&
-                !s.isDeleted &&
-                [s.code, s.id, s._id, s.waybill].some((v) => String(v ?? '').trim() === key)
-        );
-
-        const targetId = key || String(item?.id || item?.code || '').trim();
-        const isApproved =
-            item?.warehouseApproved === true ||
-            item?.warehouseReturnStatus === 'approved' ||
-            res === true;
-
-        if (targetId && isApproved) {
-            const nowIso = new Date().toISOString();
-            const actor =
-                item?.warehouseApprovedBy ||
-                (typeof getCurrentUserName === 'function' ? getCurrentUserName() : 'المخزن');
-
-            const patch = {
-                warehouseApproved: true,
-                warehouseReceived: true,
-                returnAssignedToWarehouse: true,
-                warehouseReturnStatus: 'approved',
-                warehouseApprovedAt: item?.warehouseApprovedAt || nowIso,
-                warehouseReceivedAt: item?.warehouseReceivedAt || nowIso,
-                warehouseApprovedBy: actor,
-                status: 'في المخزن',
-                updatedAt: nowIso
-            };
-
-            if (item) Object.assign(item, patch);
-
-            let cloudSaved = false;
-            try {
-                const pushFn =
-                    typeof window.pushReturnApprovalToCloud === 'function'
-                        ? window.pushReturnApprovalToCloud
-                        : (typeof pushReturnApprovalToCloud === 'function' ? pushReturnApprovalToCloud : null);
-
-                if (pushFn) {
-                    cloudSaved = Boolean(await pushFn(item || { id: targetId, code: targetId }, patch));
-                }
-            } catch (err) {
-                console.warn('Return cloud push error:', err);
-            }
-
-            try {
-                if (typeof window.syncItemToStoreShipments === 'function') {
-                    window.syncItemToStoreShipments(targetId, patch);
-                }
-            } catch (_) {}
-
-            try {
-                if (typeof window.saveDataSafe === 'function') {
-                    window.saveDataSafe();
-                } else if (typeof window.saveData === 'function' && store) {
-                    window.saveData(store);
-                }
-            } catch (_) {}
-
-            if (!cloudSaved && typeof showNotification === 'function') {
-                showNotification('تم الاعتماد محلياً لكن فشل الحفظ السحابي على السيرفر', 'warning');
-            } else if (cloudSaved && typeof window.renderWarehouseSection === 'function') {
-                try {
-                    window.renderWarehouseSection();
-                } catch (_) {}
-            }
+    wrapTailUiFunction('switchTab');
+    wrapTailUiFunction('refreshDistributionAndWarehouseUI', () => {
+        if (typeof window.renderWarehouseReturnsTable === 'function') {
+            window.renderWarehouseReturnsTable();
         }
+    });
 
-        return res;
-    };
-
-    wrappedApprove.__safePush = true;
-    window.approveWarehouseReturn = wrappedApprove;
 })();
-
 
 // ==========================================
 // تشغيل التحديث السحابي تلقائياً عند فتح التطبيق قبل الدخول
